@@ -1,0 +1,45 @@
+#include "platform.h"
+#include "injector.h"
+
+#include <windows.h>
+
+static HMODULE library = nullptr;
+
+void ShowMessage(const char *message) {
+    MessageBoxA(nullptr, message, "ModInjector", MB_OK | MB_ICONINFORMATION);
+}
+
+void ExitLibraryThread() {
+    FreeLibraryAndExitThread(library, 1);
+}
+
+void *JvmSymbol(const char *name) {
+    return reinterpret_cast<void *>(GetProcAddress(GetModuleHandleW(L"jvm.dll"), name));
+}
+
+bool ReadSafely(const char *address, void *result, size_t size) {
+    return ReadProcessMemory(GetCurrentProcess(), address, result, size, nullptr);
+}
+
+bool IsWritable(const void *address) {
+    MEMORY_BASIC_INFORMATION memory = {};
+    return VirtualQuery(address, &memory, sizeof(memory))
+           && (memory.Protect & (PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE));
+}
+
+void NotifyLoaded() {
+    Beep(750, 160);
+}
+
+static DWORD WINAPI RunInjectorThread(LPVOID) {
+    RunInjector();
+    return 0;
+}
+
+BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
+    if (reason == DLL_PROCESS_ATTACH) {
+        library = instance;
+        CreateThread(nullptr, 0, &RunInjectorThread, nullptr, 0, nullptr);
+    }
+    return TRUE;
+}
