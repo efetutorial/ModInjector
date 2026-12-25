@@ -42,6 +42,9 @@ import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.TypeInsnNode;
 import org.objectweb.asm.tree.VarInsnNode;
+import org.objectweb.asm.tree.analysis.Analyzer;
+import org.objectweb.asm.tree.analysis.AnalyzerException;
+import org.objectweb.asm.tree.analysis.BasicInterpreter;
 
 import static modinjector.AddedFields.addedDefaults;
 import static modinjector.AddedFields.initializers;
@@ -248,6 +251,7 @@ public final class MixinApplier {
 	public static Class<?> defineStatics(ClassNode external, String owner, Set<String> moved, Set<String> added, Map<String, String> types) throws Exception {
 		Set<String> hierarchy = new HashSet<>();
 		hierarchy.add(owner);
+		for (Class<?> c : findClass(owner).getNestMembers()) hierarchy.add(Type.getInternalName(c)); // they share private members
 		for (Class<?> c = findClass(owner); c != null && c.getClassLoader() == classLoader; c = c.getSuperclass()) {
 			hierarchy.add(Type.getInternalName(c));
 			if (!isAccessible(c)) types.put(Type.getInternalName(c), accessibleSuper(c));
@@ -413,7 +417,13 @@ public final class MixinApplier {
 		if (to > 0) copy.instructions.insertBefore(b.get(b.size() - to), new InsnNode(Opcodes.RETURN));
 		copy.instructions.insert(new JumpInsnNode(Opcodes.GOTO, start));
 		copy.name = INITIALIZER;
-		return copy;
+		try {
+			new Analyzer<>(new BasicInterpreter()).analyzeAndComputeMaxs("java/lang/Object", copy);
+			return copy;
+		} catch (AnalyzerException e) { // only a part of an expression has changed
+			System.out.println("[Injector] The mod changes a static value that already exists, this part of the mod will not work");
+			return null;
+		}
 	}
 
 	/** Names of methods that came from mixins are different each time they are applied. */

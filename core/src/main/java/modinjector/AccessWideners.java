@@ -48,6 +48,9 @@ public final class AccessWideners {
 		String[] lines = accessWidener.split("\\R");
 		for (int i = 1; i < lines.length; i++) {
 			String[] entry = lines[i].replaceFirst("#.*", "").trim().split("\\s+"); // access kind owner [name desc]
+			if (entry[0].endsWith("extend-enum") && FabricLauncherBase.getLauncher().isClassLoaded(entry[1].replace('/', '.'))) {
+				throw new UnsupportedOperationException("The mod adds " + entry[2] + " to " + entry[1] + ", constants of a loaded enum can't be changed");
+			}
 			if (entry.length < 3 || !Arrays.asList("class", "method", "field").contains(entry[1])) continue;
 			if (!FabricLauncherBase.getLauncher().isClassLoaded(entry[2].replace('/', '.'))) continue;
 

@@ -172,17 +172,26 @@ public final class MethodOverrides {
 	}
 
 	/** A method that normally can't be overridden (final, private): it gets another name in mod classes, {@link #override} adds the jump. */
-	public static void forceOverrides(String owner, String name, String desc) {
+	public static void forceOverrides(String owner, String name, String desc) throws ClassNotFoundException {
+		Class<?> ownerClass = findClass(owner);
 		for (ClassNode node : modClasses.values()) {
 			ClassNode parent = node;
-			while (parent != null && !parent.superName.equals(owner)) parent = modClasses.get(parent.superName);
-			if (parent == null) continue;
+			while (modClasses.containsKey(parent.superName)) parent = modClasses.get(parent.superName);
+			if (!extendsClass(parent.superName, ownerClass)) continue;
 
 			for (MethodNode m : node.methods) {
 				if (!m.name.equals(name) || !m.desc.equals(desc)) continue;
 				m.name += OVERRIDE;
 				if (parent == node) forcedOverrides.add(new String[] {owner, name, desc, node.name, null});
 			}
+		}
+	}
+
+	private static boolean extendsClass(String name, Class<?> parent) {
+		try {
+			return parent.isAssignableFrom(findClass(name));
+		} catch (ClassNotFoundException e) {
+			return false; // support of a mod that is not installed
 		}
 	}
 }

@@ -53,6 +53,7 @@ public final class KeyMappings {
 			known.add(key);
 			Field all = options.getClass().getField("keyMappings");
 			setField(all, options, registry.getMethod("process", all.getType()).invoke(null, all.get(options)));
+			SavedKeys.add(name, key);
 			return key;
 		}
 	}

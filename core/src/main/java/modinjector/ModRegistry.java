@@ -27,8 +27,12 @@ import static modinjector.State.renamed;
 
 public final class ModRegistry {
 
-	/** Registers mods in Fabric, adds their resources and calls entrypoints. */
-	public static void register(Map<ModCandidateImpl, Map<String, byte[]>> mods) throws Throwable {
+	/**
+	 * Registers mods in Fabric, adds their resources and calls entrypoints.
+	 *
+	 * @return whether there are new blocks, items and so on
+	 */
+	public static boolean register(Map<ModCandidateImpl, Map<String, byte[]>> mods) throws Throwable {
 		FabricLoaderImpl loader = FabricLoaderImpl.INSTANCE;
 		Field storageField = FabricLoaderImpl.class.getDeclaredField("entrypointStorage"), adaptersField = FabricLoaderImpl.class.getDeclaredField("adapterMap");
 		storageField.setAccessible(true);
@@ -57,10 +61,26 @@ public final class ModRegistry {
 
 		boolean isClient = loader.getEnvironmentType() == EnvType.CLIENT;
 		if (isClient) addAssets(mods);
-		callEntrypoints(mods, "preLaunch", PreLaunchEntrypoint.class, PreLaunchEntrypoint::onPreLaunch);
-		callEntrypoints(mods, "main", ModInitializer.class, ModInitializer::onInitialize);
-		if (isClient) callEntrypoints(mods, "client", ClientModInitializer.class, ClientModInitializer::onInitializeClient);
-		else callEntrypoints(mods, "server", DedicatedServerModInitializer.class, DedicatedServerModInitializer::onInitializeServer);
+		Registries registries = openRegistries();
+		boolean hasNewEntries = false;
+		try {
+			callEntrypoints(mods, "preLaunch", PreLaunchEntrypoint.class, PreLaunchEntrypoint::onPreLaunch);
+			callEntrypoints(mods, "main", ModInitializer.class, ModInitializer::onInitialize);
+			if (isClient) callEntrypoints(mods, "client", ClientModInitializer.class, ClientModInitializer::onInitializeClient);
+			else callEntrypoints(mods, "server", DedicatedServerModInitializer.class, DedicatedServerModInitializer::onInitializeServer);
+		} finally {
+			if (registries != null) hasNewEntries = registries.close();
+		}
+		return hasNewEntries;
+	}
+
+	private static Registries openRegistries() {
+		try {
+			return Registries.open();
+		} catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+			System.out.println("[Injector] New blocks and items are not supported in this version of the game: " + e);
+			return null;
+		}
 	}
 
 	public static <T> void callEntrypoints(Map<ModCandidateImpl, Map<String, byte[]>> mods, String key, Class<T> type, Consumer<T> call) {

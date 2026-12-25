@@ -113,9 +113,12 @@ public final class Injector {
 				addMod.setAccessible(true);
 				for (ModCandidateImpl mod : mods.keySet()) addMod.invoke(FabricLoaderImpl.INSTANCE, mod); // mixin plugins already look for their mod
 				Set<Class<?>> changed = applyMods(mods);
-				register(mods); // mixins are enabled last, otherwise the game would call them before the mod is ready
+				EventReplay events = new EventReplay();
+				boolean hasNewEntries = register(mods); // mixins are enabled last, otherwise the game would call them before the mod is ready
 				applyRedefinitions();
 				for (Class<?> target : changed) expose(target);
+				events.run();
+				ResourceReload.run(mods, hasNewEntries);
 				System.out.println("[Injector] Finished");
 			} catch (Throwable throwable) {
 				System.out.println("[Injector] The mod is not loaded, the game is not changed");

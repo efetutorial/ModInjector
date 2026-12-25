@@ -12,8 +12,11 @@ ModInjector turns an ordinary Fabric mod into a native library. Load the library
 
 - **Mixins on loaded classes.** Injections, overwrites, accessors, new fields, methods and interfaces, including MixinExtras.
 - **Access wideners**, even for final and sealed classes.
-- **Complete mod format.** Entrypoints, nested jars, language adapters, mixin plugins and mod resources.
-- **Short pauses.** Loading usually causes a few hitches of 50 - 120 ms, after that the game runs at its normal speed.
+- **New content.** Blocks, items, block entities, menus and other registry entries, with their recipes, tags and models.
+- **Missed events.** Listeners of Fabric API get the game start, world join and command registration that happened before the mod was loaded.
+- **Complete mod format.** Entrypoints, nested jars, language adapters, mixin plugins, resources and data packs.
+- **Key bindings** from Fabric API, which keep the chosen keys between sessions.
+- **Short pauses.** Loading usually causes a few hitches of 50 - 120 ms, or up to 300 ms for mods with new models. After that the game runs at its normal speed.
 - **Several mods at once.** Load them one after another in the same session.
 - **Safe failures.** If a mod can't be applied, the changes are rolled back and the game continues.
 
@@ -53,14 +56,19 @@ jcmd <pid> JVMTI.agent_load /absolute/path/to/build/libmodinjector.so
 
 The game log shows the progress with the `[Injector]` prefix. To load another mod, build it in a separate folder (`-B build-other`).
 
+## Worlds with new blocks and items
+
+Blocks and items are saved in the world like those of any other mod. Before you open such a world again, load the mod from the title screen. If you forget, the game warns about missing content: cancel and load the mod first, otherwise its blocks and items will be removed from the world.
+
+Make a backup before you add content to a world you care about.
+
 ## Limitations
 
-- New blocks, items and other registry entries can't be added while the game is running.
-- Mods that react to joining a world should be loaded from the title screen.
-- Models, atlas textures and sounds appear after a resource reload (F3 + T).
-- Changed key bindings are not kept after a restart.
+- New biomes, dimensions and enchantments appear only after the world is opened again.
+- Mods that listen to joining a world with their own mixins should be loaded from the title screen.
+- Mods that extend loaded enums or change static data created at startup, such as FerriteCore, are not compatible.
+- An open world has limited space for new block states. Very large mods should be loaded from the title screen.
 - Mods can't be unloaded. Restart the game to remove them.
-- Mods that rebuild data created at startup, such as FerriteCore, are not compatible.
 
 ## How it works
 
