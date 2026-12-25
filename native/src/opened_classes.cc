@@ -1,12 +1,25 @@
-#include "opened_classes.h"
-#include "class_file.h"
-#include "environment.h"
-#include "hotspot.h"
-#include "platform.h"
+module;
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <functional>
+#include <mutex>
 #include <string>
+#include <string_view>
 #include <tuple>
+#include <utility>
+#include <vector>
+#include <jni.h>
+#include <jvmti.h>
+
+module modinjector.opened_classes;
+
+import modinjector.class_file;
+import modinjector.environment;
+import modinjector.hotspot;
+import modinjector.platform;
 
 std::recursive_mutex classesLock;
 std::vector<OpenedClass> openedClasses;
@@ -135,8 +148,8 @@ jboolean JNICALL OpenField(JNIEnv *env, jclass, jclass clazz, jstring name, jstr
         if (fits && access & 0x10 && targetName == strings[nameIndex] && targetDesc == strings[descIndex]) target = bytes + start;
     }
     jvmti->Deallocate(pool);
-    std::sort(expected.begin(), expected.end());
-    std::sort(found.begin(), found.end());
+    std::ranges::sort(expected);
+    std::ranges::sort(found);
 
     if (!valid || !target || expected != found || !IsWritable(target)) return JNI_FALSE;
     *target -= 0x10;

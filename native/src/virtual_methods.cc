@@ -1,10 +1,20 @@
-#include "virtual_methods.h"
-#include "environment.h"
-#include "hotspot.h"
-#include "opened_classes.h"
+module;
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <mutex>
+#include <utility>
+#include <vector>
+#include <jni.h>
+#include <jvmti.h>
+
+module modinjector.virtual_methods;
+
+import modinjector.environment;
+import modinjector.hotspot;
+import modinjector.opened_classes;
 
 struct VirtualPatch { jclass target, parent; jmethodID original; char *method; };
 static std::recursive_mutex patchLock;
@@ -12,7 +22,7 @@ static std::vector<VirtualPatch> virtualPatches; // superclasses first
 static std::vector<jclass> patchHolders, patchedClasses;
 
 bool Contains(JNIEnv *env, const std::vector<jclass> &classes, jclass clazz) {
-    return std::any_of(classes.begin(), classes.end(), [&](jclass other) { return env->IsSameObject(other, clazz); });
+    return std::ranges::any_of(classes, [&](jclass other) { return env->IsSameObject(other, clazz); });
 }
 
 // JVM looks for a method in three places: vtable, itable and the list of inherited default methods
@@ -32,7 +42,7 @@ static void ApplyPatches(JNIEnv *env, jclass clazz) {
         auto replace = [&](char *address, jint count) {
             for (jint k = 0; k < count; k++) {
                 char *method = Read<char *>(address + k * 8);
-                if (method && std::find(replaced.begin(), replaced.end(), method) != replaced.end()) Write(address + k * 8, patch.method);
+                if (method && std::ranges::contains(replaced, method)) Write(address + k * 8, patch.method);
             }
         };
         replace(klass + vtable, Read<jint>(klass + vtableLength) + Read<jint>(klass + itableLength));
@@ -42,7 +52,7 @@ static void ApplyPatches(JNIEnv *env, jclass clazz) {
 
 bool IsPatched(JNIEnv *env, jclass clazz) {
     std::lock_guard lock(patchLock);
-    return std::any_of(virtualPatches.begin(), virtualPatches.end(), [&](auto &patch) { return env->IsAssignableFrom(clazz, patch.target); });
+    return std::ranges::any_of(virtualPatches, [&](auto &patch) { return env->IsAssignableFrom(clazz, patch.target); });
 }
 
 bool IsPatchHolder(JNIEnv *env, jclass clazz) {

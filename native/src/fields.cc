@@ -1,5 +1,12 @@
-#include "fields.h"
-#include "environment.h"
+module;
+
+#include <cstddef>
+#include <jni.h>
+#include <jvmti.h>
+
+module modinjector.fields;
+
+import modinjector.environment;
 
 // Natives.setField
 void JNICALL SetField(JNIEnv *env, jclass, jobject reflected, jobject self, jobject value) {

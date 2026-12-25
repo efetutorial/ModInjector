@@ -1,12 +1,25 @@
-#include "injector.h"
-#include "class_hooks.h"
-#include "embedded.h"
-#include "environment.h"
-#include "fields.h"
-#include "opened_classes.h"
-#include "platform.h"
-#include "redefinition.h"
-#include "virtual_methods.h"
+module;
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <mutex>
+#include <string_view>
+#include <utility>
+#include <vector>
+#include <jni.h>
+#include <jvmti.h>
+
+module modinjector.injector;
+
+import modinjector.class_hooks;
+import modinjector.embedded;
+import modinjector.environment;
+import modinjector.fields;
+import modinjector.opened_classes;
+import modinjector.platform;
+import modinjector.redefinition;
+import modinjector.virtual_methods;
 
 static jbyteArray ToByteArray(const Embedded &file) {
     jbyteArray array = env->NewByteArray((jsize) file.size);

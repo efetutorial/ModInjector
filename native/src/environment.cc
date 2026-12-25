@@ -1,7 +1,13 @@
-#include "environment.h"
-#include "platform.h"
+module;
 
+#include <cstddef>
 #include <cstring>
+#include <jni.h>
+#include <jvmti.h>
+
+module modinjector.environment;
+
+import modinjector.platform;
 
 JavaVM *jvm = nullptr;
 jvmtiEnv *jvmti = nullptr;

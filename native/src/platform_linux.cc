@@ -1,14 +1,19 @@
-#include "platform.h"
-#include "injector.h"
+module;
 
 #include <cinttypes>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <dlfcn.h>
+#include <jni.h>
 #include <pthread.h>
 #include <sys/uio.h>
 #include <unistd.h>
+
+module modinjector.platform;
+
+import modinjector.injector;
 
 void ShowMessage(const char *message) {
     fprintf(stderr, "[ModInjector] %s\n", message);

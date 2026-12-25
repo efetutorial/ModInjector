@@ -1,12 +1,24 @@
-#include "redefinition.h"
-#include "class_hooks.h"
-#include "environment.h"
-#include "opened_classes.h"
-#include "virtual_methods.h"
+module;
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
+#include <functional>
+#include <mutex>
 #include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+#include <jni.h>
+#include <jvmti.h>
+
+module modinjector.redefinition;
+
+import modinjector.class_hooks;
+import modinjector.environment;
+import modinjector.opened_classes;
+import modinjector.virtual_methods;
 
 // Every redefinition goes through here
 static jvmtiError ChangeClasses(JNIEnv *env, const std::vector<jclass> &classes, const std::function<jvmtiError()> &action) {
@@ -37,11 +49,11 @@ static void LogRejected(jclass clazz, jvmtiError error) {
 
 jvmtiError Retransform(JNIEnv *env, std::vector<jclass> classes) {
     std::lock_guard lock(classesLock);
-    classes.erase(std::remove_if(classes.begin(), classes.end(), [&](jclass clazz) {
+    std::erase_if(classes, [&](jclass clazz) {
         jboolean modifiable = JNI_FALSE;
         jvmti->IsModifiableClass(clazz, &modifiable);
         return !modifiable || IsPatchHolder(env, clazz);
-    }), classes.end());
+    });
     return ChangeClasses(env, classes, [&] {
         if (classes.empty()) return JVMTI_ERROR_NONE;
         jvmtiError error = jvmti->RetransformClasses((jint) classes.size(), classes.data());

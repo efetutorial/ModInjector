@@ -1,7 +1,18 @@
-#include "class_file.h"
-#include "environment.h"
+module;
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <string_view>
+#include <vector>
+#include <jni.h>
+#include <jvmti.h>
+
+module modinjector.class_file;
+
+import modinjector.environment;
 
 bool IsJvmInternal(std::string_view name) {
     return name.rfind("java/lang/", 0) == 0 || name.rfind("jdk/", 0) == 0 || name.rfind("sun/", 0) == 0;
@@ -38,7 +49,7 @@ std::string Utf8Constant(const std::string &value) {
 }
 
 bool ContainsAny(std::string_view bytes, const std::vector<std::string> &names) {
-    return std::any_of(names.begin(), names.end(), [&](const std::string &name) { return bytes.find(name) != bytes.npos; });
+    return std::ranges::any_of(names, [&](const std::string &name) { return bytes.contains(name); });
 }
 
 bool AnyMethod(jclass clazz, bool ifNotLinked, const std::function<bool(jmethodID)> &test) {
@@ -61,7 +72,7 @@ bool ChecksType(jclass clazz, jint constants, std::string_view pool, const std::
         for (jint i = 0; i + 2 < length && !found; i++) {
             if (code[i] != 0xC0 && code[i] != 0xC1) continue;
             int index = U2(reinterpret_cast<char *>(code) + i + 1);
-            found = index < constants && std::find(names.begin(), names.end(), classNames[index]) != names.end();
+            found = index < constants && std::ranges::contains(names, classNames[index]);
         }
         jvmti->Deallocate(code);
         return found;

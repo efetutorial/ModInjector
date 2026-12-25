@@ -1,7 +1,12 @@
-#include "platform.h"
-#include "injector.h"
+module;
 
+#include <cstddef>
+#include <jni.h>
 #include <windows.h>
+
+module modinjector.platform;
+
+import modinjector.injector;
 
 static HMODULE library = nullptr;
 

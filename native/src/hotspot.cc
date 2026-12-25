@@ -1,6 +1,15 @@
-#include "hotspot.h"
-#include "environment.h"
-#include "platform.h"
+module;
+
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <jni.h>
+#include <jvmti.h>
+
+module modinjector.hotspot;
+
+import modinjector.environment;
+import modinjector.platform;
 
 static const char *VmTable(const char *name) {
     void *symbol = JvmSymbol(name);

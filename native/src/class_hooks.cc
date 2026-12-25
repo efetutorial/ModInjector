@@ -1,18 +1,27 @@
-#include "class_hooks.h"
-#include "class_file.h"
-#include "environment.h"
-#include "opened_classes.h"
-#include "redefinition.h"
-#include "virtual_methods.h"
+module;
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <functional>
 #include <mutex>
 #include <string>
 #include <string_view>
 #include <unordered_set>
+#include <utility>
+#include <vector>
+#include <jni.h>
+#include <jvmti.h>
 #include <jvmticmlr.h>
+
+module modinjector.class_hooks;
+
+import modinjector.class_file;
+import modinjector.environment;
+import modinjector.opened_classes;
+import modinjector.redefinition;
+import modinjector.virtual_methods;
 
 thread_local std::vector<jbyte> *capturedClass = nullptr;
 static thread_local bool rewriting = false;
@@ -24,8 +33,8 @@ static jmethodID rewriteMethod = nullptr;
 
 static bool IsWatched(std::string_view bytes) {
     std::lock_guard lock(watchLock);
-    return ContainsAny(bytes, watchedNames) || ContainsAny(bytes, watchedMentions) || std::any_of(watchedFields.begin(), watchedFields.end(), [&](auto &field) {
-        return bytes.find(field.first) != bytes.npos && bytes.find(field.second) != bytes.npos;
+    return ContainsAny(bytes, watchedNames) || ContainsAny(bytes, watchedMentions) || std::ranges::any_of(watchedFields, [&](auto &field) {
+        return bytes.contains(field.first) && bytes.contains(field.second);
     });
 }
 
@@ -94,13 +103,13 @@ void JNICALL WatchClasses(JNIEnv *env, jclass, jobjectArray types, jobjectArray 
     }
     {
         std::lock_guard lock(watchLock);
-        auto known = [](const std::string &name) { return std::find(watchedNames.begin(), watchedNames.end(), name) != watchedNames.end(); };
-        added.erase(std::remove_if(added.begin(), added.end(), known), added.end());
-        methodNames.erase(std::remove_if(methodNames.begin(), methodNames.end(), known), methodNames.end());
+        auto known = [](const std::string &name) { return std::ranges::contains(watchedNames, name); };
+        std::erase_if(added, known);
+        std::erase_if(methodNames, known);
         watchedNames.insert(watchedNames.end(), added.begin(), added.end());
         watchedNames.insert(watchedNames.end(), methodNames.begin(), methodNames.end());
-        auto knownMention = [](const std::string &mention) { return std::find(watchedMentions.begin(), watchedMentions.end(), mention) != watchedMentions.end(); };
-        addedMentions.erase(std::remove_if(addedMentions.begin(), addedMentions.end(), knownMention), addedMentions.end());
+        auto knownMention = [](const std::string &mention) { return std::ranges::contains(watchedMentions, mention); };
+        std::erase_if(addedMentions, knownMention);
         watchedMentions.insert(watchedMentions.end(), addedMentions.begin(), addedMentions.end());
     }
     RetransformMatching(env, [&](jclass clazz, jint constants, std::string_view pool) {
@@ -113,7 +122,7 @@ void JNICALL WatchClasses(JNIEnv *env, jclass, jobjectArray types, jobjectArray 
         if (ContainsAny(pool, addedMentions)) return true;
         if (!ContainsAny(pool, added)) return false;
         name = name.substr(0, name.find_first_of("$;"));
-        return std::find(added.begin(), added.end(), name) != added.end() || ChecksType(clazz, constants, pool, added);
+        return std::ranges::contains(added, name) || ChecksType(clazz, constants, pool, added);
     });
 }
 
@@ -151,7 +160,7 @@ void JNICALL DeoptimizeReaders(JNIEnv *env, jclass, jobjectArray ownersAndNames)
     for (auto &constant : fields) constant = Utf8Constant(constant);
     if (!fields.empty()) {
         DropCompiled(env, [&](jclass, std::string_view pool) {
-            for (size_t i = 0; i < fields.size(); i += 2) if (pool.find(fields[i]) != pool.npos && pool.find(fields[i + 1]) != pool.npos) return true;
+            for (size_t i = 0; i < fields.size(); i += 2) if (pool.contains(fields[i]) && pool.contains(fields[i + 1])) return true;
             return false;
         });
     }

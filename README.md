@@ -16,14 +16,14 @@ ModInjector turns an ordinary Fabric mod into a native library. Load the library
 - **Missed events.** Listeners of Fabric API get the game start, world join and command registration that happened before the mod was loaded.
 - **Complete mod format.** Entrypoints, nested jars, language adapters, mixin plugins, resources and data packs.
 - **Key bindings** from Fabric API, which keep the chosen keys between sessions.
-- **Short pauses.** Loading usually causes a few hitches of 50 - 120 ms, or up to 300 ms for mods with new models. After that the game runs at its normal speed.
+- **Short pauses.** Loading usually causes a few hitches of 50 - 120 ms, or up to about 400 ms for mods with new models. After that the game runs at its normal speed.
 - **Several mods at once.** Load them one after another in the same session.
 - **Safe failures.** If a mod can't be applied, the changes are rolled back and the game continues.
 
 ## Requirements
 
 - Minecraft 26.3 with Fabric Loader 0.20.1, running on Java 25
-- To build: JDK 17 or newer, CMake 3.20 or newer, a C++20 compiler
+- To build: JDK 17 or newer, CMake 3.28 or newer, Ninja and a C++23 compiler with module support, such as GCC 16
 
 Other versions may work, but are not supported.
 
@@ -40,8 +40,8 @@ cd ModInjector
 Pack your mod into a library:
 
 ```bash
-cmake -S native -B build -DMOD_JAR=/path/to/mod.jar
-cmake --build build --config Release
+cmake -G Ninja -S native -B build -DMOD_JAR=/path/to/mod.jar
+cmake --build build
 ```
 
 Load it into the game.
@@ -65,7 +65,7 @@ Make a backup before you add content to a world you care about.
 ## Limitations
 
 - New biomes, dimensions and enchantments appear only after the world is opened again.
-- Mods that listen to joining a world with their own mixins should be loaded from the title screen.
+- Mods that detect joining a world with their own mixins, such as LambDynamicLights, must be loaded from the title screen. In an open world they may crash the game.
 - Mods that extend loaded enums or change static data created at startup, such as FerriteCore, are not compatible.
 - An open world has limited space for new block states. Very large mods should be loaded from the title screen.
 - Mods can't be unloaded. Restart the game to remove them.
@@ -77,7 +77,7 @@ The JVM can replace the code of a loaded class, but it does not allow adding mem
 The project has two parts:
 
 - [`core`](core) runs inside the game: it reads the mod, applies mixins and connects the mod to Fabric Loader.
-- [`native`](native) is a small C++ library that starts the core and gives it access to JVMTI and HotSpot.
+- [`native`](native) is a small library written with C++23 modules that starts the core and gives it access to JVMTI and HotSpot.
 
 ## Contributing
 
