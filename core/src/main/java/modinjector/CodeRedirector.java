@@ -3,9 +3,6 @@ package modinjector;
 import java.lang.invoke.CallSite;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
-import java.lang.invoke.CallSite;
-import java.lang.invoke.MethodHandles;
-import java.lang.invoke.MethodType;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Collections;
@@ -32,8 +29,9 @@ import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.TypeInsnNode;
 
 import static modinjector.AccessWideners.widened;
-import static modinjector.Assets.call;
-import static modinjector.BridgeInstaller.bridge;
+import static modinjector.ClassTools.readClass;
+import static modinjector.ClassTools.supportsDynamicCalls;
+import static modinjector.ClassTools.toByteArray;
 import static modinjector.FinalFields.written;
 import static modinjector.GameRewriter.guardWrappers;
 import static modinjector.MethodOverrides.forcedOverrides;
@@ -59,6 +57,7 @@ public final class CodeRedirector {
 		if (!renamed.containsKey(node.superName)) types.remove(node.superName); // the subclass is in the same package
 		redirect(node, null, null, Collections.emptySet(), Collections.emptySet(), Collections.emptySet(), types);
 		guardWrappers(node);
+		if (!supportsDynamicCalls(node) && hasDynamicCalls(node)) node = upgrade(node);
 		node.innerClasses.removeIf(inner -> types.containsKey(inner.name));
 
 		if (isHidden(node.name, types)) { // the interface stays itself, but objects of this type are Object in its code too
@@ -74,6 +73,30 @@ public final class CodeRedirector {
 		ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_MAXS);
 		result.accept(cw);
 		return cw.toByteArray();
+	}
+
+	private static boolean hasDynamicCalls(ClassNode node) {
+		for (MethodNode method : node.methods) {
+			for (AbstractInsnNode insn : method.instructions) if (insn instanceof InvokeDynamicInsnNode) return true;
+		}
+		return false;
+	}
+
+	/**
+	 * Turns a class of Java 6 or older into a class of Java 7, the first version with invokedynamic.
+	 * That version also requires stack frames, which old compilers did not write.
+	 */
+	private static ClassNode upgrade(ClassNode node) {
+		node.version = Opcodes.V1_7;
+		return hasFrames(node) ? node : readClass(toByteArray(node, true));
+	}
+
+	/** Compilers write frames either for the whole class or not at all. */
+	private static boolean hasFrames(ClassNode node) {
+		for (MethodNode method : node.methods) {
+			for (AbstractInsnNode insn : method.instructions) if (insn instanceof FrameNode) return true;
+		}
+		return false;
 	}
 
 	/** A copy where the name of the interface is replaced with a temporary one wherever it means the class and not the type of an object. */

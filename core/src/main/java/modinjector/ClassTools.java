@@ -10,6 +10,7 @@ import java.util.function.Consumer;
 
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.ClassNode;
 
@@ -20,6 +21,8 @@ import static modinjector.State.trusted;
 public final class ClassTools {
 
 	static boolean printDebugClasses = false;
+	/** The major version of a class file, the upper half of ClassNode.version is the minor one. */
+	private static final int MAJOR_VERSION_MASK = 0xFFFF;
 
 	/** Defines classes in Knot. A class that is already loaded (like an inner class of a mixin of the previous mod) stays as it is. */
 	public static void loadClasses(byte[][] classes, Consumer<Class<?>> loadedCallback) throws Exception {
@@ -44,6 +47,11 @@ public final class ClassTools {
 			}
 			if (loadedCallback != null) loadedCallback.accept(clazz);
 		}
+	}
+
+	/** The JVM rejects invokedynamic and method handles in classes of older versions. */
+	static boolean supportsDynamicCalls(ClassNode node) {
+		return (node.version & MAJOR_VERSION_MASK) >= Opcodes.V1_7;
 	}
 
 	public static ClassNode readClass(byte[] bytes) {

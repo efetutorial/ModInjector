@@ -33,6 +33,7 @@ import static modinjector.Assets.call;
 import static modinjector.BridgeInstaller.bridge;
 import static modinjector.CodeRedirector.dynamicCall;
 import static modinjector.CodeRedirector.isConvertible;
+import static modinjector.ClassTools.supportsDynamicCalls;
 import static modinjector.FinalFields.constants;
 import static modinjector.FinalFields.openedFields;
 import static modinjector.MethodOverrides.virtualOverrides;
@@ -44,8 +45,6 @@ public final class GameRewriter {
 
 	/** Tags of constant pool entries, JVMS 4.4. ASM has them only in a package-private class. */
 	private static final int CONSTANT_CLASS = 7, CONSTANT_METHODREF = 10;
-	/** The major version of a class file, the upper half of ClassNode.version is the minor one. */
-	private static final int MAJOR_VERSION_MASK = 0xFFFF;
 
 	private static final Map<String, String> CLASS_CHECKS = new HashMap<>();
 
@@ -60,7 +59,7 @@ public final class GameRewriter {
 		if (!isGuarded && !needsRewrite(reader)) return null;
 		ClassNode node = new ClassNode();
 		reader.accept(node, 0);
-		if ((node.version & MAJOR_VERSION_MASK) < Opcodes.V1_7) return null;
+		if (!supportsDynamicCalls(node)) return null;
 
 		Map<Object, String[]> inlined = new HashMap<>(constants.getOrDefault(node.name.split("\\$")[0], Collections.emptyMap()));
 		for (FieldNode f : node.fields) if (inlined.containsKey(f.value) && !inlined.get(f.value)[1].equals(f.name)) inlined.remove(f.value);
