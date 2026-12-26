@@ -257,6 +257,22 @@ public final class Linker {
 		return desc.startsWith("(") ? remapper.mapMethodDesc(desc) : remapper.mapDesc(desc);
 	}
 
+	/** The method of targetClass itself. If there is none, only calls with such an object fail, as they do in the JVM. */
+	private static MethodHandle findOwn(Class<?> target, String name, MethodType type) throws ReflectiveOperationException {
+		try {
+			return lookupIn(target).findVirtual(target, name, type);
+		} catch (NoSuchMethodException e) {
+			String message = target.getName() + " does not implement " + name + type;
+			MethodType failType = MethodType.methodType(void.class, String.class);
+			MethodHandle fail = MethodHandles.lookup().findStatic(Linker.class, "failAbstract", failType).bindTo(message);
+			return MethodHandles.foldArguments(MethodHandles.empty(type.insertParameterTypes(0, target)), fail);
+		}
+	}
+
+	private static void failAbstract(String message) {
+		throw new AbstractMethodError(message);
+	}
+
 	public static MethodHandle linkAccessor(MethodType type, int opcode, String owner, String name, String desc) throws ReflectiveOperationException {
 		boolean isStatic = opcode == Opcodes.INVOKESTATIC;
 		boolean isMixin = ModClasses.isMixin(owner);
@@ -281,7 +297,7 @@ public final class Linker {
 			for (Class<?> c = implementor; c != null && handle == null && (c == implementor || !isStatic); c = c.getSuperclass()) {
 				handle = findStatic(handlersOf(Type.getInternalName(c)), name, args, isStatic);
 			}
-			if (handle == null && !isMixin) handle = lookupIn(implementor).findVirtual(implementor, name, method);
+			if (handle == null && !isMixin) handle = findOwn(implementor, name, method);
 			if (handle == null) continue;
 			handle = handle.asType(type);
 			if (result != null && !isStatic) {
