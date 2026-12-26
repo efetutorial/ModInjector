@@ -26,7 +26,7 @@ import org.objectweb.asm.Type;
 import static modinjector.AddedFields.addedUpdater;
 import static modinjector.AddedFields.addedVarHandle;
 import static modinjector.AddedFields.linkAddedField;
-import static modinjector.AddedFields.values;
+import static modinjector.FieldStorage.values;
 import static modinjector.Assets.call;
 import static modinjector.ClassTools.findClass;
 import static modinjector.ClassTools.sneaky;
@@ -101,7 +101,8 @@ public final class ReflectionPatcher {
 				append(data, "declaredFields", (Field[]) getFields.invoke(target, false), fields);
 				append(data, "declaredPublicFields", (Field[]) getFields.invoke(target, true), Arrays.stream(fields).filter(f -> Modifier.isPublic(f.getModifiers())).toArray(Field[]::new));
 				append(data, "declaredMethods", (Method[]) getMethods.invoke(target, false), methods);
-				append(data, "declaredPublicMethods", (Method[]) getMethods.invoke(target, true), Arrays.stream(methods).filter(m -> Modifier.isPublic(m.getModifiers())).toArray(Method[]::new));
+				Method[] publicMethods = Arrays.stream(methods).filter(m -> Modifier.isPublic(m.getModifiers())).toArray(Method[]::new);
+				append(data, "declaredPublicMethods", (Method[]) getMethods.invoke(target, true), publicMethods);
 				append(data, "interfaces", target.getInterfaces(), (Class<?>[]) members.get(target)[2]);
 				trusted.findSetter(dataClass, "publicFields", Field[].class).invoke(data, (Field[]) null);
 				trusted.findSetter(dataClass, "publicMethods", Method[].class).invoke(data, (Method[]) null);
@@ -132,7 +133,8 @@ public final class ReflectionPatcher {
 		String owner = Type.getInternalName(target);
 		if (!memberHolders.containsKey(owner)) return new Field[0];
 		// the cache contains only the original Field objects, getDeclaredFields returns copies
-		Field[] fields = (Field[]) trusted.findVirtual(Class.class, "privateGetDeclaredFields", MethodType.methodType(Field[].class, boolean.class)).invoke(memberHolders.get(owner), false);
+		MethodHandle getFields = trusted.findVirtual(Class.class, "privateGetDeclaredFields", MethodType.methodType(Field[].class, boolean.class));
+		Field[] fields = (Field[]) getFields.invoke(memberHolders.get(owner), false);
 		Class<?> accessorClass = Class.forName("jdk.internal.reflect.FieldAccessor");
 		for (Field field : fields) {
 			boolean isStatic = Modifier.isStatic(field.getModifiers());
@@ -158,7 +160,8 @@ public final class ReflectionPatcher {
 		String owner = Type.getInternalName(target);
 		if (!memberHolders.containsKey(owner)) return new Method[0];
 		Class<?> accessorClass = Class.forName("jdk.internal.reflect.MethodAccessor");
-		Method[] methods = (Method[]) trusted.findVirtual(Class.class, "privateGetDeclaredMethods", MethodType.methodType(Method[].class, boolean.class)).invoke(memberHolders.get(owner), false);
+		MethodHandle getMethods = trusted.findVirtual(Class.class, "privateGetDeclaredMethods", MethodType.methodType(Method[].class, boolean.class));
+		Method[] methods = (Method[]) getMethods.invoke(memberHolders.get(owner), false);
 		List<Method> result = new ArrayList<>();
 		for (Method method : methods) {
 			boolean isStatic = Modifier.isStatic(method.getModifiers());

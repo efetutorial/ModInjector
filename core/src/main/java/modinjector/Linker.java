@@ -52,7 +52,8 @@ public final class Linker {
 	public static CallSite typeSwitch(MethodHandles.Lookup lookup, String name, MethodType type, Object... labels) throws Throwable {
 		MethodType bootstrap = MethodType.methodType(CallSite.class, MethodHandles.Lookup.class, String.class, MethodType.class, Object[].class);
 		CallSite original = (CallSite) MethodHandles.lookup().findStatic(Class.forName("java.lang.runtime.SwitchBootstraps"), "typeSwitch", bootstrap).invoke(lookup, name, type, labels);
-		MethodHandle earlier = MethodHandles.lookup().findStatic(Linker.class, "findEarlierLabel", MethodType.methodType(int.class, Object[].class, int.class, Object.class, int.class)).bindTo(labels);
+		MethodType search = MethodType.methodType(int.class, Object[].class, int.class, Object.class, int.class);
+		MethodHandle earlier = MethodHandles.lookup().findStatic(Linker.class, "findEarlierLabel", search).bindTo(labels);
 		MethodHandle result = MethodHandles.foldArguments(earlier, original.dynamicInvoker().asType(MethodType.methodType(int.class, Object.class, int.class)));
 		return new ConstantCallSite(result.asType(type));
 	}
@@ -80,7 +81,11 @@ public final class Linker {
 		Class<?> accessClass = opcode == Opcodes.INVOKESPECIAL ? findClass(caller) : clazz;
 		MethodHandles.Lookup lookup = accessClass.getClassLoader() == classLoader ? MethodHandles.privateLookupIn(accessClass, MethodHandles.lookup()) : MethodHandles.lookup();
 		MethodType method = desc.startsWith("(") ? MethodType.fromMethodDescriptorString(desc, classLoader) : null;
-		Class<?> field = method == null && !desc.isEmpty() ? MethodType.fromMethodDescriptorString("()" + (accessors.containsKey(owner) ? patchedDesc(desc) : desc), classLoader).returnType() : null;
+		Class<?> field = null;
+		if (method == null && !desc.isEmpty()) {
+			String fieldDesc = accessors.containsKey(owner) ? patchedDesc(desc) : desc;
+			field = MethodType.fromMethodDescriptorString("()" + fieldDesc, classLoader).returnType();
+		}
 		MethodHandle handle;
 
 		switch (opcode) {
@@ -99,7 +104,9 @@ public final class Linker {
 			case Opcodes.LDC: handle = MethodHandles.constant(Class.class, clazz); break;
 			case Opcodes.INSTANCEOF:
 				handle = isInstance(implementors(owner));
-				if (!proxied.isEmpty()) handle = MethodHandles.filterArguments(handle, 0, MethodHandles.lookup().findStatic(Linker.class, "unwrap", MethodType.methodType(Object.class, Object.class)));
+				if (proxied.isEmpty()) break;
+				MethodHandle unwrap = MethodHandles.lookup().findStatic(Linker.class, "unwrap", MethodType.methodType(Object.class, Object.class));
+				handle = MethodHandles.filterArguments(handle, 0, unwrap);
 				break;
 			default: handle = lookup.findVirtual(clazz, name, method);
 		}
@@ -170,7 +177,8 @@ public final class Linker {
 			handle = findStatic(handlers.get(target), method.getName(), desc.substring(1), false);
 			if (handle == null) {
 				try {
-					handle = MethodHandles.privateLookupIn(findClass(target), MethodHandles.lookup()).findVirtual(findClass(target), method.getName(), MethodType.fromMethodDescriptorString(desc, classLoader));
+					MethodHandles.Lookup lookup = MethodHandles.privateLookupIn(findClass(target), MethodHandles.lookup());
+					handle = lookup.findVirtual(findClass(target), method.getName(), MethodType.fromMethodDescriptorString(desc, classLoader));
 				} catch (NoSuchMethodException e) {
 					if (!method.isDefault()) throw new AbstractMethodError(target + "." + method.getName() + desc);
 					return InvocationHandler.invokeDefault(proxy, method, args);

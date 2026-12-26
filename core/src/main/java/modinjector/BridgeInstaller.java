@@ -75,23 +75,23 @@ public final class BridgeInstaller {
 		if (bridge == null) defineBridge();
 		Class<?> clazz = Class.forName(bridge.replace('/', '.'));
 
-		Set<Class<?>> converted = new LinkedHashSet<>();
-		for (List<String> names : proxied.values()) for (String name : names) converted.add(findClass(name));
-		clazz.getField("bridgeTargets").set(null, converted.toArray(new Class<?>[0]));
+		Set<Class<?>> targets = new LinkedHashSet<>();
+		List<Class<?>> interfaces = new ArrayList<>(); // pairs: an interface and a class that has it
+		for (List<String> names : proxied.values()) for (String name : names) targets.add(findClass(name));
+		for (Map.Entry<String, List<String>> entry : proxied.entrySet()) {
+			for (String target : entry.getValue()) Collections.addAll(interfaces, findClass(entry.getKey()), findClass(target));
+		}
 		BiFunction<Object, Class<?>, Object> convert = (object, type) -> {
 			if (type == null) return unwrap(object);
 			Object result = findConverted(type, object);
 			return result == null && type.isInstance(object) ? object : result;
 		};
-		clazz.getField("bridgeConvert").set(null, convert);
-		List<Class<?>> interfaces = new ArrayList<>();
-		for (Map.Entry<String, List<String>> entry : proxied.entrySet()) {
-			for (String target : entry.getValue()) Collections.addAll(interfaces, findClass(entry.getKey()), findClass(target));
-		}
-		clazz.getField("bridgeInterfaces").set(null, interfaces.toArray(new Class<?>[0]));
+		Bridge.bridgeTargets = targets.toArray(new Class<?>[0]);
 		Bridge.bridgeInterfaces = interfaces.toArray(new Class<?>[0]);
-		Bridge.bridgeTargets = converted.toArray(new Class<?>[0]);
 		Bridge.bridgeConvert = convert;
+		clazz.getField("bridgeTargets").set(null, Bridge.bridgeTargets);
+		clazz.getField("bridgeConvert").set(null, convert);
+		clazz.getField("bridgeInterfaces").set(null, Bridge.bridgeInterfaces);
 		if (memberHolders.isEmpty()) return;
 
 		boolean isPatched = clazz.getField("bridgeUnreflect").get(null) != null;
@@ -100,58 +100,75 @@ public final class BridgeInstaller {
 		clazz.getField("bridgeHolders").set(null, holderHistory.toArray(new Class<?>[0]));
 		if (isPatched) return;
 
-		for (Class<?> member : new Class<?>[] {Field.class, Method.class, Executable.class}) {
-			patchJdk(member, m -> {
-				for (AbstractInsnNode insn : m.instructions.toArray()) {
-					if (!(insn instanceof MethodInsnNode call) || !call.name.equals("getConstantPool")) continue;
-					m.instructions.insertBefore(insn, new VarInsnNode(Opcodes.ALOAD, 0));
-					m.instructions.insertBefore(insn, new MethodInsnNode(Opcodes.INVOKESTATIC, bridge, "bridgeHolder", "(Ljava/lang/Class;Ljava/lang/Object;)Ljava/lang/Class;", false));
-				}
-				if (member == Executable.class) return;
-				if (!m.name.equals("getDeclaringClass") || !m.desc.equals("()Ljava/lang/Class;")) return;
-				for (AbstractInsnNode insn : m.instructions.toArray()) {
-					if (insn.getOpcode() == Opcodes.ARETURN) m.instructions.insertBefore(insn, new MethodInsnNode(Opcodes.INVOKESTATIC, bridge, "bridgeOwner", "(Ljava/lang/Class;)Ljava/lang/Class;", false));
-				}
-			});
-		}
-		patchJdk(MethodHandles.Lookup.class, m -> {
-			InsnList start = new InsnList();
-			if (Arrays.asList("unreflect", "unreflectGetter", "unreflectSetter").contains(m.name) && Modifier.isPublic(m.access)) {
-				returnAdded(start, "bridgeUnreflect", new InsnNode(m.name.equals("unreflectSetter") ? Opcodes.ICONST_1 : Opcodes.ICONST_0), "Ljava/lang/reflect/Member;Z", "java/lang/invoke/MethodHandle");
-			} else if (m.name.equals("unreflectVarHandle")) {
-				returnAdded(start, "bridgeVarHandle", new InsnNode(Opcodes.NOP), "Ljava/lang/reflect/Member;", "java/lang/invoke/VarHandle");
-			} else if (m.name.equals("findVarHandle") || m.name.equals("findStaticVarHandle")) {
-				returnAdded(start, "bridgeFindVarHandle", new VarInsnNode(Opcodes.ALOAD, 2), "Ljava/lang/Class;Ljava/lang/String;", "java/lang/invoke/VarHandle");
-			} else if (m.name.equals("unreflectSpecial")) {
-				rejectAdded(start);
-			}
-			m.instructions.insert(start);
-		});
+		Consumer<MethodNode> patchMember = BridgeInstaller::patchConstantPool;
+		patchJdk(Field.class, patchMember.andThen(BridgeInstaller::patchDeclaringClass));
+		patchJdk(Method.class, patchMember.andThen(BridgeInstaller::patchDeclaringClass));
+		patchJdk(Executable.class, patchMember);
+		patchJdk(MethodHandles.Lookup.class, BridgeInstaller::patchLookup);
 		for (String type : new String[] {"Integer", "Long", "Reference"}) {
-			patchJdk(Class.forName("java.util.concurrent.atomic.Atomic" + type + "FieldUpdater"), m -> {
-				if (!m.name.equals("newUpdater")) return;
-				InsnList start = new InsnList();
-				start.add(new VarInsnNode(Opcodes.ALOAD, 0));
-				start.add(new VarInsnNode(Opcodes.ALOAD, Type.getArgumentTypes(m.desc).length - 1));
-				start.add(new LdcInsnNode(type));
-				start.add(new MethodInsnNode(Opcodes.INVOKESTATIC, bridge, "bridgeUpdater", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;", false));
-				LabelNode skip = new LabelNode();
-				start.add(new InsnNode(Opcodes.DUP));
-				start.add(new JumpInsnNode(Opcodes.IFNULL, skip));
-				start.add(new TypeInsnNode(Opcodes.CHECKCAST, Type.getReturnType(m.desc).getInternalName()));
-				start.add(new InsnNode(Opcodes.ARETURN));
-				start.add(skip);
-				start.add(new FrameNode(Opcodes.F_SAME1, 0, null, 1, new Object[] {"java/lang/Object"}));
-				start.add(new InsnNode(Opcodes.POP));
-				m.instructions.insert(start);
-			});
+			patchJdk(Class.forName("java.util.concurrent.atomic.Atomic" + type + "FieldUpdater"), m -> patchUpdater(m, type));
 		}
-		patchJdk(Class.forName("sun.misc.Unsafe"), m -> {
-			if (!Arrays.asList("objectFieldOffset", "staticFieldOffset", "staticFieldBase").contains(m.name) || !m.desc.startsWith("(Ljava/lang/reflect/Field;)")) return;
-			InsnList start = new InsnList();
+		patchJdk(Class.forName("sun.misc.Unsafe"), BridgeInstaller::patchUnsafe);
+	}
+
+	/** Annotations are read from the constant pool of the class that really has the member. */
+	private static void patchConstantPool(MethodNode m) {
+		for (AbstractInsnNode insn : m.instructions.toArray()) {
+			if (!(insn instanceof MethodInsnNode call) || !call.name.equals("getConstantPool")) continue;
+			m.instructions.insertBefore(insn, new VarInsnNode(Opcodes.ALOAD, 0));
+			m.instructions.insertBefore(insn, bridgeCall("bridgeHolder", "(Ljava/lang/Class;Ljava/lang/Object;)Ljava/lang/Class;"));
+		}
+	}
+
+	private static void patchDeclaringClass(MethodNode m) {
+		if (!m.name.equals("getDeclaringClass") || !m.desc.equals("()Ljava/lang/Class;")) return;
+		for (AbstractInsnNode insn : m.instructions.toArray()) {
+			if (insn.getOpcode() == Opcodes.ARETURN) m.instructions.insertBefore(insn, bridgeCall("bridgeOwner", "(Ljava/lang/Class;)Ljava/lang/Class;"));
+		}
+	}
+
+	private static void patchLookup(MethodNode m) {
+		InsnList start = new InsnList();
+		if (Arrays.asList("unreflect", "unreflectGetter", "unreflectSetter").contains(m.name) && Modifier.isPublic(m.access)) {
+			InsnNode isSetter = new InsnNode(m.name.equals("unreflectSetter") ? Opcodes.ICONST_1 : Opcodes.ICONST_0);
+			returnAdded(start, "bridgeUnreflect", isSetter, "Ljava/lang/reflect/Member;Z", "java/lang/invoke/MethodHandle");
+		} else if (m.name.equals("unreflectVarHandle")) {
+			returnAdded(start, "bridgeVarHandle", new InsnNode(Opcodes.NOP), "Ljava/lang/reflect/Member;", "java/lang/invoke/VarHandle");
+		} else if (m.name.equals("findVarHandle") || m.name.equals("findStaticVarHandle")) {
+			returnAdded(start, "bridgeFindVarHandle", new VarInsnNode(Opcodes.ALOAD, 2), "Ljava/lang/Class;Ljava/lang/String;", "java/lang/invoke/VarHandle");
+		} else if (m.name.equals("unreflectSpecial")) {
 			rejectAdded(start);
-			m.instructions.insert(start);
-		});
+		}
+		m.instructions.insert(start);
+	}
+
+	private static void patchUpdater(MethodNode m, String type) {
+		if (!m.name.equals("newUpdater")) return;
+		InsnList start = new InsnList();
+		start.add(new VarInsnNode(Opcodes.ALOAD, 0));
+		start.add(new VarInsnNode(Opcodes.ALOAD, Type.getArgumentTypes(m.desc).length - 1));
+		start.add(new LdcInsnNode(type));
+		start.add(bridgeCall("bridgeUpdater", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;"));
+		LabelNode skip = new LabelNode();
+		start.add(new InsnNode(Opcodes.DUP));
+		start.add(new JumpInsnNode(Opcodes.IFNULL, skip));
+		start.add(new TypeInsnNode(Opcodes.CHECKCAST, Type.getReturnType(m.desc).getInternalName()));
+		start.add(new InsnNode(Opcodes.ARETURN));
+		start.add(skip);
+		start.add(new FrameNode(Opcodes.F_SAME1, 0, null, 1, new Object[] {"java/lang/Object"}));
+		start.add(new InsnNode(Opcodes.POP));
+		m.instructions.insert(start);
+	}
+
+	private static void patchUnsafe(MethodNode m) {
+		if (!Arrays.asList("objectFieldOffset", "staticFieldOffset", "staticFieldBase").contains(m.name) || !m.desc.startsWith("(Ljava/lang/reflect/Field;)")) return;
+		InsnList start = new InsnList();
+		rejectAdded(start);
+		m.instructions.insert(start);
+	}
+
+	private static MethodInsnNode bridgeCall(String name, String desc) {
+		return new MethodInsnNode(Opcodes.INVOKESTATIC, bridge, name, desc, false);
 	}
 
 	/** result = bridge.method(this, first argument, last); if (result != null) return result; */
@@ -160,7 +177,7 @@ public final class BridgeInstaller {
 		list.add(new VarInsnNode(Opcodes.ALOAD, 0));
 		list.add(new VarInsnNode(Opcodes.ALOAD, 1));
 		list.add(last);
-		list.add(new MethodInsnNode(Opcodes.INVOKESTATIC, bridge, method, "(Ljava/lang/invoke/MethodHandles$Lookup;" + args + ")L" + result + ";", false));
+		list.add(bridgeCall(method, "(Ljava/lang/invoke/MethodHandles$Lookup;" + args + ")L" + result + ";"));
 		list.add(new InsnNode(Opcodes.DUP));
 		list.add(new JumpInsnNode(Opcodes.IFNULL, skip));
 		list.add(new InsnNode(Opcodes.ARETURN));
@@ -171,7 +188,7 @@ public final class BridgeInstaller {
 
 	public static void rejectAdded(InsnList list) {
 		list.add(new VarInsnNode(Opcodes.ALOAD, 1));
-		list.add(new MethodInsnNode(Opcodes.INVOKESTATIC, bridge, "bridgeRejectAdded", "(Ljava/lang/reflect/Member;)V", false));
+		list.add(bridgeCall("bridgeRejectAdded", "(Ljava/lang/reflect/Member;)V"));
 	}
 
 	public static void patchJdk(Class<?> clazz, Consumer<MethodNode> patch) {

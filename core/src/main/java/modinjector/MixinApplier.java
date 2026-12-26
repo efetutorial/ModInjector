@@ -21,6 +21,7 @@ import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.regex.Pattern;
 
+import modinjector.AddedFields.Initializer;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Handle;
 import org.objectweb.asm.Opcodes;
@@ -87,8 +88,6 @@ public final class MixinApplier {
 	public static final String INITIALIZER = "initializer$tail";
 	public static final String FIELDS_INITIALIZER = "initializer$fields$";
 
-	// MIXIN EDITOR
-
 	/**
 	 * RedefineClasses can't change the schema of a class, so everything added by our mixins
 	 * (methods, fields, bodies of @Overwrite, the tail of the static block) is moved to a separate static class,
@@ -101,69 +100,94 @@ public final class MixinApplier {
 	 */
 	public static byte[] postApply(ClassNode before, ClassNode after) throws Exception {
 		String handlersName = "modinjector/generated/StaticHandlers_" + System.currentTimeMillis() + "_" + after.name.replace('/', '_');
+		ClassNode external = new ClassNode(), holder = new ClassNode(); // code of new methods; declarations of new members for reflection
+		external.visit(after.version, Opcodes.ACC_PUBLIC, handlersName, null, "java/lang/Object", null);
+		holder.visit(after.version, Opcodes.ACC_PUBLIC, handlersName.replace("StaticHandlers_", "Members_"), null, "java/lang/Object", null);
 
-		Map<String, MethodNode> missing = new LinkedHashMap<>(); // present in before, but not in after
-		for (MethodNode m : before.methods) missing.put(m.name + m.desc, m);
+		Set<String> moved = new HashSet<>();
+		Map<String, String> renamed = moveMethods(before, after, external, holder, moved);
+		Set<String> added = moveFields(before, after, holder);
+		if (!holder.fields.isEmpty() || !holder.methods.isEmpty()) loadClasses(new byte[][] {toByteArray(holder, true)}, clazz -> {
+			memberHolders.put(after.name, clazz);
+			holderHistory.addAll(0, Arrays.asList(clazz, findTarget(after.name)));
+		});
+		restoreSchema(before, after);
+		renameCalls(after, after.name, renamed);
+		renameCalls(external, after.name, renamed);
+
+		Set<String> original = new HashSet<>();
+		for (MethodNode m : before.methods) original.add(m.name + m.desc);
+		copyDefaults(after, external, original);
+		if (!external.methods.isEmpty()) {
+			Map<String, String> types = new HashMap<>(erased);
+			types.putAll(renamed);
+			defineInnerClasses(external, after.name, handlersName, moved, added, types);
+			handlers.put(after.name, defineStatics(external, after.name, moved, added, types));
+			redirect(after, after.name, handlersName, moved, added, Collections.emptySet(), types);
+			runInitializers(after.name);
+		}
+
+		byte[] bytes = toByteArray(after, true);
+		if (printDebugClasses) Files.write(new File("after_patched.class").toPath(), bytes);
+		return bytes;
+	}
+
+	/** Leaves in after only the methods of before. Fills moved with name + desc of the others, returns new names -> names from before. */
+	private static Map<String, String> moveMethods(ClassNode before, ClassNode after, ClassNode external, ClassNode holder, Set<String> moved) {
+		Map<String, MethodNode> original = new HashMap<>(), missing = new LinkedHashMap<>(); // missing - not present in after
+		for (MethodNode m : before.methods) {
+			original.put(m.name + m.desc, m);
+			missing.put(m.name + m.desc, m);
+		}
 		for (MethodNode m : after.methods) missing.remove(m.name + m.desc);
 
-		Map<String, MethodNode> original = new HashMap<>();
-		for (MethodNode m : before.methods) original.put(m.name + m.desc, m);
-
-		ClassNode external = new ClassNode();
-		external.visit(after.version, Opcodes.ACC_PUBLIC, handlersName, null, "java/lang/Object", null);
-		Set<String> moved = new HashSet<>();
-		ClassNode holder = new ClassNode();
-		holder.visit(after.version, Opcodes.ACC_PUBLIC, handlersName.replace("StaticHandlers_", "Members_"), null, "java/lang/Object", null);
 		Map<String, String> renamed = new HashMap<>();
-
 		for (MethodNode mn : new ArrayList<>(after.methods)) {
 			MethodNode old = original.get(mn.name + mn.desc);
 			MethodNode applied = mn.name.equals("<clinit>") ? appliedInitializers.put(after.name, cloneMethod(mn)) : null;
-
 			if (mn.name.equals("<init>")) extractInitializers(after.name, mn, external);
 
 			if (old == null && (old = findSame(mn, missing.values())) != null) {
 				missing.remove(old.name + old.desc);
 				renamed.put(mn.name, old.name);
 				mn.name = old.name;
-			} else if (old == null) {
-				after.methods.remove(mn);
-				if (mn.name.equals("<clinit>")) {
-					MethodNode tail = initializerTail(applied, mn);
-					if (tail != null) external.methods.add(tail);
-				} else {
-					moved.add(mn.name + mn.desc);
-					if ((mn.access & Opcodes.ACC_SYNTHETIC) == 0) holder.methods.add(declaration(mn));
-					external.methods.add(toStatic(after.name, mn));
-				}
 			} else if (mn.name.equals("<clinit>")) {
 				MethodNode tail = initializerTail(applied == null ? old : applied, mn);
 				if (tail != null) external.methods.add(tail);
-				if (tail != null || applied != null) after.methods.set(after.methods.indexOf(mn), old);
+				if (old == null) after.methods.remove(mn);
+				else if (tail != null || applied != null) after.methods.set(after.methods.indexOf(mn), old);
+			} else if (old == null) {
+				after.methods.remove(mn);
+				moved.add(mn.name + mn.desc);
+				if ((mn.access & Opcodes.ACC_SYNTHETIC) == 0) holder.methods.add(declaration(mn));
+				external.methods.add(toStatic(after.name, mn));
 			} else if (isOurs(mn) && !isOurs(old)) { // @Overwrite
 				MethodNode body = toStatic(after.name, mn);
 				external.methods.add(body);
-				after.methods.set(after.methods.indexOf(mn), delegate(old, handlersName, body.desc));
+				after.methods.set(after.methods.indexOf(mn), delegate(old, external.name, body.desc));
 			}
-
-			mn.access = old == null ? mn.access : old.access;
+			if (old != null) mn.access = old.access;
 		}
 		after.methods.addAll(missing.values());
+		return renamed;
+	}
 
-		Set<String> oldFields = new HashSet<>();
-		for (FieldNode f : before.fields) oldFields.add(f.name + f.desc);
-		Set<String> added = new HashSet<>();
+	/** Leaves in after only the fields of before, returns name + desc of the others. */
+	private static Set<String> moveFields(ClassNode before, ClassNode after, ClassNode holder) {
+		Set<String> old = new HashSet<>(), added = new HashSet<>();
+		for (FieldNode f : before.fields) old.add(f.name + f.desc);
 		for (FieldNode f : after.fields) {
-			if (oldFields.contains(f.name + f.desc)) continue;
+			if (old.contains(f.name + f.desc)) continue;
 			added.add(f.name + f.desc);
 			holder.fields.add(f);
 			if (f.value != null) addedDefaults.put(after.name + "." + f.name, f.value);
 			if ((f.access & Opcodes.ACC_VOLATILE) != 0) volatileFields.add(after.name + "." + f.name);
 		}
-		if (!holder.fields.isEmpty() || !holder.methods.isEmpty()) loadClasses(new byte[][] {toByteArray(holder, true)}, clazz -> {
-			memberHolders.put(after.name, clazz);
-			holderHistory.addAll(0, Arrays.asList(clazz, findTarget(after.name)));
-		});
+		return added;
+	}
+
+	/** The JVM rejects a new version of a class where any of this is different. */
+	private static void restoreSchema(ClassNode before, ClassNode after) {
 		after.fields = before.fields;
 		after.interfaces = before.interfaces;
 		after.nestHostClass = before.nestHostClass;
@@ -171,31 +195,17 @@ public final class MixinApplier {
 		after.permittedSubclasses = before.permittedSubclasses;
 		after.recordComponents = before.recordComponents;
 		after.access = before.access;
+	}
 
-		renameCalls(after, after.name, renamed);
-		renameCalls(external, after.name, renamed);
-
-		copyDefaults(after, external, original.keySet());
-		if (!external.methods.isEmpty()) {
-			Map<String, String> types = new HashMap<>(erased);
-			types.putAll(renamed);
-			defineInnerClasses(external, after.name, handlersName, moved, added, types);
-			handlers.put(after.name, defineStatics(external, after.name, moved, added, types));
-			redirect(after, after.name, handlersName, moved, added, Collections.emptySet(), types);
-
-			for (Method m : handlers.get(after.name).getMethods()) {
-				if (m.getName().equals(INITIALIZER)) m.invoke(null);
-				if (m.getName().startsWith(FIELDS_INITIALIZER)) {
-					List<Object[]> known = initializers.computeIfAbsent(after.name, k -> new CopyOnWriteArrayList<>());
-					if (known.stream().anyMatch(initializer -> initializer[0].equals(m.getName()))) continue;
-					known.add(new Object[] {m.getName(), MethodHandles.lookup().unreflect(m).asType(MethodType.methodType(void.class, Object.class))});
-				}
-			}
+	/** Runs the new part of the static block and remembers initializers of new fields for the objects that already exist. */
+	private static void runInitializers(String owner) throws ReflectiveOperationException {
+		for (Method m : handlers.get(owner).getMethods()) {
+			if (m.getName().equals(INITIALIZER)) m.invoke(null);
+			if (!m.getName().startsWith(FIELDS_INITIALIZER)) continue;
+			List<Initializer> known = initializers.computeIfAbsent(owner, k -> new CopyOnWriteArrayList<>());
+			if (known.stream().anyMatch(initializer -> initializer.name().equals(m.getName()))) continue;
+			known.add(new Initializer(m.getName(), MethodHandles.lookup().unreflect(m).asType(MethodType.methodType(void.class, Object.class))));
 		}
-
-		byte[] bytes = toByteArray(after, true);
-		if (printDebugClasses) Files.write(new File("after_patched.class").toPath(), bytes);
-		return bytes;
 	}
 
 	/** Changes names of methods of owner in calls and method references. */
@@ -415,7 +425,8 @@ public final class MixinApplier {
 		int to = 0;
 		while (to < a.size() - from && to < b.size() - from && isSameInitializer(a.get(a.size() - 1 - to), b.get(b.size() - 1 - to))) to++;
 		if (from == b.size() || before != null && a.size() == b.size()) return null;
-		while (from > 0 && b.get(from - 1).getOpcode() != Opcodes.PUTSTATIC && isSameInitializer(b.get(from - 1), b.get(b.size() - 1 - to))) { // the boundary has to be between assignments
+		// the boundary has to be between assignments
+		while (from > 0 && b.get(from - 1).getOpcode() != Opcodes.PUTSTATIC && isSameInitializer(b.get(from - 1), b.get(b.size() - 1 - to))) {
 			from--;
 			to++;
 		}

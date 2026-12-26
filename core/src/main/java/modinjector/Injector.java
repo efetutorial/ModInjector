@@ -27,7 +27,6 @@ import org.objectweb.asm.tree.ClassNode;
 import static modinjector.AccessWideners.applyAccessWidener;
 import static modinjector.AccessWideners.opened;
 import static modinjector.AddedFields.addedDefaults;
-import static modinjector.AddedFields.cleanFields;
 import static modinjector.AddedFields.initializers;
 import static modinjector.BridgeInstaller.createBridge;
 import static modinjector.ClassTools.depth;
@@ -129,7 +128,7 @@ public final class Injector {
 		addUrlFwd.setAccessible(true);
 		addUrlFwd.invoke(classLoader, new URL("memory", "", -1, "/", new ModResources()));
 
-		Thread cleaner = new Thread(AddedFields::cleanFields, "Added fields cleaner");
+		Thread cleaner = new Thread(FieldStorage::clean, "Added fields cleaner");
 		cleaner.setDaemon(true);
 		cleaner.setPriority(Thread.MIN_PRIORITY);
 		cleaner.start();

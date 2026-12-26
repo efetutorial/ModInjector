@@ -128,7 +128,8 @@ public final class CodeRedirector {
 
 					String self = opcode == Opcodes.GETFIELD || opcode == Opcodes.PUTFIELD ? "L" + f.owner + ";" : "";
 					boolean isGet = opcode == Opcodes.GETFIELD || opcode == Opcodes.GETSTATIC;
-					method.instructions.set(insn, dynamicCall(isGet ? "(" + self + ")" + f.desc : "(" + self + f.desc + ")V", isAdded ? -opcode : opcode, f.owner, f.name, f.desc, caller));
+					String type = isGet ? "(" + self + ")" + f.desc : "(" + self + f.desc + ")V";
+					method.instructions.set(insn, dynamicCall(type, isAdded ? -opcode : opcode, f.owner, f.name, f.desc, caller));
 				} else if (insn instanceof MethodInsnNode call) {
 					if (target == null && opcode == Opcodes.INVOKESTATIC && call.owner.equals(node.name)) continue;
 
@@ -140,7 +141,9 @@ public final class CodeRedirector {
 						method.instructions.set(insn, dynamicCall(factoryDesc(call.owner, call.desc), Opcodes.NEW, call.owner, call.name, call.desc, caller));
 					} else if (call.owner.equals(target) && moved.contains(call.name + call.desc)) {
 						method.instructions.set(insn, new MethodInsnNode(Opcodes.INVOKESTATIC, handlersName, call.name, remapper.mapMethodDesc(staticDesc(opcode, call)), false));
-					} else if (ownCode && (isRestricted(call.owner, call.name, call.desc, hierarchy, remapper) || opcode == Opcodes.INVOKESPECIAL && (target != null || isSuperCallOfGame(node, call)))) {
+					} else if (ownCode) {
+						boolean isSuperCall = opcode == Opcodes.INVOKESPECIAL && (target != null || isSuperCallOfGame(node, call));
+						if (!isSuperCall && !isRestricted(call.owner, call.name, call.desc, hierarchy, remapper)) continue;
 						method.instructions.set(insn, dynamicCall(staticDesc(opcode, call), opcode, call.owner, call.name, call.desc, caller));
 					}
 				} else if (insn instanceof InvokeDynamicInsnNode indy) {
