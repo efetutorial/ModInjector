@@ -20,6 +20,9 @@ public final class SavedKeys {
 	private static final Map<String, Object> keys = new ConcurrentHashMap<>();
 	private static Properties saved;
 
+	/** Milliseconds between checks for changed buttons. */
+	private static final long SAVE_INTERVAL = 5_000;
+
 	/** Restores the button chosen in one of the previous sessions. */
 	public static void add(String name, Object key) throws ReflectiveOperationException {
 		if (saved == null) start();
@@ -51,7 +54,7 @@ public final class SavedKeys {
 		Thread saver = new Thread(() -> {
 			while (true) {
 				try {
-					Thread.sleep(5000);
+					Thread.sleep(SAVE_INTERVAL);
 				} catch (InterruptedException e) {
 					return;
 				}

@@ -54,7 +54,7 @@ public final class ClassTools {
 	public static ClassNode readClass(byte[] bytes) {
 		ClassReader reader = new ClassReader(bytes);
 		ClassNode classNode = new ClassNode();
-		reader.accept(classNode, 8);
+		reader.accept(classNode, ClassReader.EXPAND_FRAMES);
 		return classNode;
 	}
 
@@ -95,7 +95,7 @@ public final class ClassTools {
 			mv.visitFieldInsn(Opcodes.PUTFIELD, writerName, "loader", "Ljava/lang/ClassLoader;");
 
 			mv.visitInsn(Opcodes.RETURN);
-			mv.visitMaxs(3, 3);
+			mv.visitMaxs(3, 3); // enough for this, flags and loader
 			mv.visitEnd();
 		}
 

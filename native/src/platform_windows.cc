@@ -33,7 +33,8 @@ bool IsWritable(const void *address) {
 }
 
 void NotifyLoaded() {
-    Beep(750, 160);
+    constexpr DWORD frequency = 750, duration = 160; // Hz and ms, a short beep
+    Beep(frequency, duration);
 }
 
 static DWORD WINAPI RunInjectorThread(LPVOID) {

@@ -63,7 +63,7 @@ public final class BridgeInstaller {
 		String injection = Type.getInternalName(Bridge.class);
 		ClassNode source = readClass(classBytes(Bridge.class)), node = new ClassNode();
 		node.visit(source.version, Opcodes.ACC_PUBLIC, injection, null, "java/lang/Object", null);
-		for (FieldNode f : source.fields) if (f.name.startsWith("bridge") && f.name.length() > 6) node.fields.add(f);
+		for (FieldNode f : source.fields) if (f.name.startsWith("bridge") && !f.name.equals("bridge")) node.fields.add(f);
 		for (MethodNode m : source.methods) if (m.name.startsWith("bridge")) node.methods.add(m);
 		ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_MAXS);
 		node.accept(new ClassRemapper(cw, new SimpleRemapper(injection, name)));
@@ -179,7 +179,7 @@ public final class BridgeInstaller {
 		new ClassReader(classBytes(clazz)).accept(node, 0);
 		for (MethodNode m : node.methods) {
 			patch.accept(m);
-			m.maxStack += 3;
+			m.maxStack += 3; // returnAdded and newUpdater push three arguments, more than any other patch
 		}
 		ClassWriter cw = new ClassWriter(0);
 		node.accept(cw);

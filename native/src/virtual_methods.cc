@@ -41,8 +41,8 @@ static void ApplyPatches(JNIEnv *env, jclass clazz) {
 
         auto replace = [&](char *address, jint count) {
             for (jint k = 0; k < count; k++) {
-                char *method = Read<char *>(address + k * 8);
-                if (method && std::ranges::contains(replaced, method)) Write(address + k * 8, patch.method);
+                char *method = Read<char *>(address + k * sizeof(char *));
+                if (method && std::ranges::contains(replaced, method)) Write(address + k * sizeof(char *), patch.method);
             }
         };
         replace(klass + vtable, Read<jint>(klass + vtableLength) + Read<jint>(klass + itableLength));

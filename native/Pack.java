@@ -27,13 +27,15 @@ public class Pack {
         }
     }
 
+    private static final int BYTES_PER_LINE = 64; // only for readability of the output
+
     /** Eight bytes in one number: compilers read this many times faster than separate bytes. */
     private static String write(PrintWriter out, String name, byte[] data) {
         out.print("static constexpr unsigned long long " + name + "[] = {");
-        for (int i = 0; i < data.length; i += 8) {
+        for (int i = 0; i < data.length; i += Long.BYTES) {
             long word = 0;
-            for (int j = 0; j < 8 && i + j < data.length; j++) word |= (data[i + j] & 0xFFL) << 8 * j;
-            out.print((i % 64 == 0 ? "\n0x" : "0x") + Long.toHexString(word) + "ULL,");
+            for (int j = 0; j < Long.BYTES && i + j < data.length; j++) word |= (data[i + j] & 0xFFL) << 8 * j;
+            out.print((i % BYTES_PER_LINE == 0 ? "\n0x" : "0x") + Long.toHexString(word) + "ULL,");
         }
         out.println("\n};");
         return "{" + name + ", " + data.length + "}";

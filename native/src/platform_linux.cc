@@ -42,7 +42,7 @@ bool IsWritable(const void *address) {
     bool writable = false;
     while (getline(&line, &capacity, maps) > 0) {
         uintptr_t start, end;
-        char access[5];
+        char access[sizeof("rwxp")]; // %4s below reads these 4 characters
         if (sscanf(line, "%" SCNxPTR "-%" SCNxPTR " %4s", &start, &end, access) != 3 || target < start || target >= end) continue;
         writable = access[1] == 'w';
         break;

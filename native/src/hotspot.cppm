@@ -7,6 +7,8 @@ module;
 export module modinjector.hotspot;
 
 export {
+    constexpr int JAVA_MODIFIERS = 0xFFF; // JVM_ACC_PUBLIC to JVM_ACC_STRICT, the bits above are not compared
+
     template<typename T>
     T Read(const char *address) {
         T value;

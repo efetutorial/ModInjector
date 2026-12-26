@@ -59,7 +59,16 @@ public final class AddedFields {
 	/** PROBE -> record, KEY -> identityHashCode. */
 	public static final Map<Reference<?>, Object> references = new ConcurrentHashMap<>();
 	public static final Map<Class<?>, long[]> referenceOffsets = new HashMap<>();
+	/** Milliseconds between checks of unused records, each one advances the clock by one. */
 	public static int checkInterval = 60_000;
+	/** Milliseconds to wait for the garbage collector before looking at the time again. */
+	private static final long QUEUE_TIMEOUT = 5_000;
+	/** The longest interval of a record in ticks of the clock, it doubles every time the record turns out to be in use. */
+	private static final int MAX_INTERVAL = 64;
+	/** How much work, as counted by {@link #probe}, one check may do, so that it does not take long. */
+	private static final int CHECK_BUDGET = 200_000;
+	/** Limits of the search for an object among everything its values refer to: visited objects and objects waiting for a visit. */
+	private static final int MAX_SEEN = 10_000, MAX_QUEUED = 100_000;
 	public static volatile int clock;
 
 	public static MethodHandle linkAddedField(MethodType type, int opcode, Class<?> owner, String key) throws ReflectiveOperationException {
@@ -247,7 +256,7 @@ public final class AddedFields {
 		long last = System.currentTimeMillis();
 		while (true) {
 			try {
-				Reference<?> reference = queue.remove(5_000);
+				Reference<?> reference = queue.remove(QUEUE_TIMEOUT);
 				Object source = reference == null ? null : references.remove(reference);
 				if (source instanceof Integer) { // the object is gone
 					records.compute((Integer) source, (k, bucket) -> {
@@ -260,14 +269,14 @@ public final class AddedFields {
 						if (record[PROBE] == reference && ((Reference<?>) record[ALIVE]).get() != null) {
 							restore(record);
 							int[] state = (int[]) record[STATE];
-							state[1] = Math.min(state[1] * 2, 64);
+							state[1] = Math.min(state[1] * 2, MAX_INTERVAL);
 						}
 					}
 				}
 				if (System.currentTimeMillis() - last < checkInterval) continue;
 				last = System.currentTimeMillis();
 				clock++;
-				int budget = 200_000;
+				int budget = CHECK_BUDGET;
 				for (Object[][] bucket : records.values()) for (Object[] record : bucket) if (budget > 0) budget -= probe(record);
 			} catch (Throwable e) {
 				e.printStackTrace();
@@ -290,7 +299,7 @@ public final class AddedFields {
 		Object self = findSelf(record, values, seen);
 		synchronized (record) {
 			if (self == null) {
-				state[1] = Math.min(state[1] * 2, 64);
+				state[1] = Math.min(state[1] * 2, MAX_INTERVAL);
 			} else if (state[2] == 0 && record[VALUES] != null) {
 				Reference<?> probe = (Reference<?>) trusted.findConstructor(Class.forName("java.lang.ref.FinalReference"), MethodType.methodType(void.class, Object.class, ReferenceQueue.class)).invoke((Object) values, queue);
 				references.put(probe, record);
@@ -310,7 +319,7 @@ public final class AddedFields {
 		MethodHandle getOffset = trusted.findVirtual(unsafeClass, "objectFieldOffset", MethodType.methodType(long.class, Field.class)).bindTo(unsafe);
 
 		Deque<Object> next = new ArrayDeque<>(values.values());
-		while (!next.isEmpty() && seen.size() < 10_000 && next.size() < 100_000) {
+		while (!next.isEmpty() && seen.size() < MAX_SEEN && next.size() < MAX_QUEUED) {
 			Object object = next.poll();
 			if (object instanceof String || object instanceof Number || object instanceof Boolean || object instanceof Class || object instanceof Reference || !seen.add(object)) continue;
 			//noinspection unchecked

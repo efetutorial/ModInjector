@@ -11,30 +11,42 @@ module modinjector.hotspot;
 import modinjector.environment;
 import modinjector.platform;
 
-static const char *VmTable(const char *name) {
+// Rows of the tables HotSpot exports, the same as VMStructEntry and VMTypeEntry in its vmStructs.hpp. The last row has no type.
+struct VmStructEntry {
+    const char *type, *field, *fieldType;
+    int32_t isStatic;
+    uint64_t offset; // of a field that is not static
+    const void *address; // of a static field
+};
+
+struct VmTypeEntry {
+    const char *type, *superclass;
+    int32_t isOop, isInteger, isUnsigned;
+    uint64_t size;
+};
+
+template<typename Entry>
+static const Entry *VmTable(const char *name) {
     void *symbol = JvmSymbol(name);
-    return symbol ? Read<const char *>(static_cast<const char *>(symbol)) : nullptr;
+    return symbol ? *static_cast<const Entry *const *>(symbol) : nullptr;
 }
 
-static bool SameName(const char *entry, const char *name) {
-    const char *value = Read<const char *>(entry);
+static bool SameName(const char *value, const char *name) {
     return value && strcmp(value, name) == 0;
 }
 
 // Offset of a field (value of a static int), -1 when this JVM has no such field
 int64_t VmField(const char *type, const char *field) {
-    const char *entry = VmTable("gHotSpotVMStructs");
-    for (; entry && Read<const char *>(entry); entry += 48) {
-        if (!SameName(entry, type) || !SameName(entry + 8, field)) continue;
-        return Read<jint>(entry + 24) ? Read<jint>(Read<const char *>(entry + 40)) : Read<int64_t>(entry + 32);
+    for (auto entry = VmTable<VmStructEntry>("gHotSpotVMStructs"); entry && entry->type; entry++) {
+        if (!SameName(entry->type, type) || !SameName(entry->field, field)) continue;
+        return entry->isStatic ? Read<jint>(static_cast<const char *>(entry->address)) : (int64_t) entry->offset;
     }
     return -1;
 }
 
 int64_t VmSize(const char *type) {
-    const char *entry = VmTable("gHotSpotVMTypes");
-    for (; entry && Read<const char *>(entry); entry += 40) {
-        if (SameName(entry, type)) return Read<int64_t>(entry + 32);
+    for (auto entry = VmTable<VmTypeEntry>("gHotSpotVMTypes"); entry && entry->type; entry++) {
+        if (SameName(entry->type, type)) return (int64_t) entry->size;
     }
     return -1;
 }
@@ -64,11 +76,11 @@ char *MethodAddress(JNIEnv *env, jclass clazz, jmethodID method) {
     if (jvmti->GetClassMethods(clazz, &count, &ids) != JVMTI_ERROR_NONE) return nullptr;
     bool sameOrder = count == Read<jint>(array);
     for (jint i = 0; i < count && sameOrder; i++) {
-        char *address = Read<char *>(array + data + i * 8);
+        char *address = Read<char *>(array + data + i * sizeof(char *));
         jint modifiers = 0;
         jvmti->GetMethodModifiers(ids[i], &modifiers);
         if (ids[i] == method) result = address;
-        else sameOrder = (Read<uint16_t>(address + flags) & 0xFFF) == (modifiers & 0xFFF);
+        else sameOrder = (Read<uint16_t>(address + flags) & JAVA_MODIFIERS) == (modifiers & JAVA_MODIFIERS);
     }
     jvmti->Deallocate(reinterpret_cast<unsigned char *>(ids));
     return sameOrder ? result : nullptr;

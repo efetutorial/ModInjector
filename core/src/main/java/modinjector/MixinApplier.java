@@ -218,7 +218,7 @@ public final class MixinApplier {
 	public static void defineInnerClasses(ClassNode external, String owner, String handlersName, Set<String> moved, Set<String> added, Map<String, String> types) throws Exception {
 		Field delegate = classLoader.getClass().getDeclaredField("delegate");
 		delegate.setAccessible(true);
-		Pattern generated = Pattern.compile(Pattern.quote(owner) + "\\$.+\\$[0-9a-f]{32}");
+		Pattern generated = Pattern.compile(Pattern.quote(owner) + "\\$.+\\$[0-9a-f]{32}"); // Mixin ends the names with a UUID, 32 hex digits
 		Set<String> known = new HashSet<>();
 		Deque<ClassNode> queue = new ArrayDeque<>(Collections.singleton(external));
 		List<byte[]> result = new ArrayList<>();

@@ -7,6 +7,7 @@ module;
 #include <string>
 #include <string_view>
 #include <vector>
+#include <classfile_constants.h>
 #include <jni.h>
 #include <jvmti.h>
 
@@ -28,13 +29,13 @@ std::vector<std::string_view> ClassNames(jint constants, std::string_view pool, 
     std::vector<std::string_view> strings(constants), names(constants);
     const char *entry = pool.data();
     for (jint i = 1; i < constants; i++) {
-        int size = 4;
+        int size = 4; // bytes after the tag, 4 in most entries (JVMS 4.4)
         switch (*entry) {
-            case 1: size = 2 + U2(entry + 1); strings[i] = {entry + 3, (size_t) size - 2}; break;
-            case 7: indexes[i] = U2(entry + 1); size = 2; break;
-            case 5: case 6: size = 8; i++; break;
-            case 8: case 16: case 19: case 20: size = 2; break;
-            case 15: size = 3; break;
+            case JVM_CONSTANT_Utf8: size = 2 + U2(entry + 1); strings[i] = {entry + 3, (size_t) size - 2}; break;
+            case JVM_CONSTANT_Class: indexes[i] = U2(entry + 1); size = 2; break;
+            case JVM_CONSTANT_Long: case JVM_CONSTANT_Double: size = 8; i++; break; // takes two indexes
+            case JVM_CONSTANT_String: case JVM_CONSTANT_MethodType: case JVM_CONSTANT_Module: case JVM_CONSTANT_Package: size = 2; break;
+            case JVM_CONSTANT_MethodHandle: size = 3; break;
         }
         entry += 1 + size;
     }
@@ -45,7 +46,7 @@ std::vector<std::string_view> ClassNames(jint constants, std::string_view pool, 
 
 // CONSTANT_Utf8_info
 std::string Utf8Constant(const std::string &value) {
-    return std::string{'\x01', (char) (value.size() >> 8), (char) value.size()} + value;
+    return std::string{(char) JVM_CONSTANT_Utf8, (char) (value.size() >> 8), (char) value.size()} + value;
 }
 
 bool ContainsAny(std::string_view bytes, const std::vector<std::string> &names) {
@@ -70,7 +71,7 @@ bool ChecksType(jclass clazz, jint constants, std::string_view pool, const std::
         if (jvmti->GetBytecodes(method, &length, &code) != JVMTI_ERROR_NONE) return false;
         bool found = false;
         for (jint i = 0; i + 2 < length && !found; i++) {
-            if (code[i] != 0xC0 && code[i] != 0xC1) continue;
+            if (code[i] != JVM_OPC_checkcast && code[i] != JVM_OPC_instanceof) continue;
             int index = U2(reinterpret_cast<char *>(code) + i + 1);
             found = index < constants && std::ranges::contains(names, classNames[index]);
         }

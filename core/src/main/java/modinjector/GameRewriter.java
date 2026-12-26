@@ -42,6 +42,11 @@ import static modinjector.State.proxied;
 
 public final class GameRewriter {
 
+	/** Tags of constant pool entries, JVMS 4.4. ASM has them only in a package-private class. */
+	private static final int CONSTANT_CLASS = 7, CONSTANT_METHODREF = 10;
+	/** The major version of a class file, the upper half of ClassNode.version is the minor one. */
+	private static final int MAJOR_VERSION_MASK = 0xFFFF;
+
 	public static final Map<String, String> CLASS_CHECKS = new HashMap<>();
 
 	/**
@@ -55,7 +60,7 @@ public final class GameRewriter {
 		if (!isGuarded && !needsRewrite(reader)) return null;
 		ClassNode node = new ClassNode();
 		reader.accept(node, 0);
-		if ((node.version & 0xFFFF) < Opcodes.V1_7) return null;
+		if ((node.version & MAJOR_VERSION_MASK) < Opcodes.V1_7) return null;
 
 		Map<Object, String[]> inlined = new HashMap<>(constants.getOrDefault(node.name.split("\\$")[0], Collections.emptyMap()));
 		for (FieldNode f : node.fields) if (inlined.containsKey(f.value) && !inlined.get(f.value)[1].equals(f.name)) inlined.remove(f.value);
@@ -240,8 +245,8 @@ public final class GameRewriter {
 			int item = reader.getItem(i);
 			if (item == 0) continue;
 			int tag = reader.readByte(item - 1);
-			if (tag == 7 && isConvertible(reader.readUTF8(item, buffer))) return true;
-			if (tag != 10) continue; // Methodref
+			if (tag == CONSTANT_CLASS && isConvertible(reader.readUTF8(item, buffer))) return true;
+			if (tag != CONSTANT_METHODREF) continue;
 			int nameAndType = reader.getItem(reader.readUnsignedShort(item + 2));
 			String name = reader.readUTF8(nameAndType, buffer), desc = reader.readUTF8(nameAndType + 2, buffer);
 			String owner = reader.readClass(item, buffer);

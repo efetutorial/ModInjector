@@ -124,6 +124,9 @@ public final class FinalFields {
 		for (Class<?> target : targets) expose(target);
 	}
 
+	/** Numbers up to this one are in almost any code, so finding one says nothing about the field. The limit is a guess. */
+	private static final int MAX_COMMON_NUMBER = 5;
+
 	/**
 	 * javac puts the values of such constants right into the code. There is no way to know where a number in another class came from,
 	 * so only equal values inside the same outer class are replaced with reading the field.
@@ -138,7 +141,7 @@ public final class FinalFields {
 		for (FieldNode f : fields) ambiguous |= value.equals(f.value) && !f.name.equals(field.getName());
 		if (constants.containsKey(outer) && constants.get(outer).containsKey(value)) return;
 
-		ambiguous |= value instanceof Number && Math.abs(((Number) value).doubleValue()) <= 5;
+		ambiguous |= value instanceof Number && Math.abs(((Number) value).doubleValue()) <= MAX_COMMON_NUMBER;
 		System.out.println("[Injector] " + owner + "." + field.getName() + " is inlined by javac, " + (ambiguous ? "its value is too common to replace" : "only " + outer + " will see the new value") + ". Use @ModifyConstant for other places");
 		if (ambiguous) return;
 		constants.computeIfAbsent(outer, k -> new ConcurrentHashMap<>()).put(value, new String[] {owner, field.getName(), Type.getDescriptor(field.getType())});
