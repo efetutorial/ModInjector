@@ -142,6 +142,8 @@ public final class CodeRedirector {
 	/** Replacements of inaccessible types. */
 	private final Map<String, String> types;
 	private final SimpleRemapper remapper;
+	/** An anonymous or nested class of a mixin. */
+	private final boolean isInner;
 	/** The code came from a mod. Code of others in a target is not touched. */
 	private final boolean isOwnCode;
 	private final String caller;
@@ -152,8 +154,9 @@ public final class CodeRedirector {
 		this.hierarchy = hierarchy;
 		this.types = types;
 		remapper = new SimpleRemapper(types);
-		isOwnCode = target == null || !hierarchy.isEmpty();
-		caller = target == null ? TypeNames.current(node.name) : target.name;
+		isInner = target != null && hierarchy.isEmpty() && !node.name.equals(target.name);
+		isOwnCode = target == null || isInner || !hierarchy.isEmpty();
+		caller = target == null || isInner ? TypeNames.current(node.name) : target.name;
 	}
 
 	/** Replaces accesses that the JVM would reject with an invokedynamic to {@link Linker#link}. The parameters are the same as the fields. */
@@ -189,9 +192,14 @@ public final class CodeRedirector {
 		}
 	}
 
+	/** The class stays whole, unlike a target, so it can use its own members directly. */
+	private boolean isOwnMember(String owner) {
+		return (target == null || isInner) && owner.equals(node.name);
+	}
+
 	/** Like the methods below, returns null when the instruction may stay. */
 	private AbstractInsnNode redirectField(FieldInsnNode field) {
-		if (target == null && field.owner.equals(node.name)) return null;
+		if (isOwnMember(field.owner)) return null;
 		boolean isAdded = target != null && target.hasAdded(field.owner, field.name + field.desc);
 		if (!isAdded && !(isOwnCode && isRestricted(field.owner, field.name, field.desc))) return null;
 
@@ -205,13 +213,13 @@ public final class CodeRedirector {
 
 	private AbstractInsnNode redirectCall(MethodInsnNode call) {
 		int opcode = call.getOpcode();
-		if (target == null && opcode == Opcodes.INVOKESTATIC && call.owner.equals(node.name)) return null;
+		if (opcode == Opcodes.INVOKESTATIC && isOwnMember(call.owner)) return null;
 		if (target != null && target.hasMoved(call.owner, call.name + call.desc)) {
 			String desc = remapper.mapMethodDesc(staticDesc(opcode, call));
 			return new MethodInsnNode(Opcodes.INVOKESTATIC, target.handlers, call.name, desc, false);
 		}
 		if (!isOwnCode) return null;
-		boolean isSuperCall = opcode == Opcodes.INVOKESPECIAL && (target != null || isSuperCallOfGame(node, call));
+		boolean isSuperCall = opcode == Opcodes.INVOKESPECIAL && !isInner && (target != null || isSuperCallOfGame(node, call));
 		if (!isSuperCall && !isRestricted(call.owner, call.name, call.desc)) return null;
 		return dynamicCall(staticDesc(opcode, call), opcode, call.owner, call.name, call.desc, caller);
 	}
@@ -277,7 +285,7 @@ public final class CodeRedirector {
 	private Handle redirectHandle(Handle handle) {
 		int tag = handle.getTag();
 		boolean isField = tag < Opcodes.H_INVOKEVIRTUAL;
-		if (isField || target == null && tag == Opcodes.H_INVOKESTATIC && handle.getOwner().equals(node.name)) return handle;
+		if (isField || tag == Opcodes.H_INVOKESTATIC && isOwnMember(handle.getOwner())) return handle;
 
 		String self = tag == Opcodes.H_INVOKESTATIC || tag == Opcodes.H_NEWINVOKESPECIAL ? "" : "L" + handle.getOwner() + ";";
 		String desc = "(" + self + handle.getDesc().substring(1);
