@@ -141,8 +141,9 @@ public final class FinalFields {
 		for (FieldNode f : fields) ambiguous |= value.equals(f.value) && !f.name.equals(field.getName());
 		if (constants.containsKey(outer) && constants.get(outer).containsKey(value)) return;
 
-		ambiguous |= value instanceof Number && Math.abs(((Number) value).doubleValue()) <= MAX_COMMON_NUMBER;
-		System.out.println("[Injector] " + owner + "." + field.getName() + " is inlined by javac, " + (ambiguous ? "its value is too common to replace" : "only " + outer + " will see the new value") + ". Use @ModifyConstant for other places");
+		ambiguous |= value instanceof Number number && Math.abs(number.doubleValue()) <= MAX_COMMON_NUMBER;
+		String result = ambiguous ? "its value is too common to replace" : "only " + outer + " will see the new value";
+		System.out.println("[Injector] " + owner + "." + field.getName() + " is inlined by javac, " + result + ". Use @ModifyConstant for other places");
 		if (ambiguous) return;
 		constants.computeIfAbsent(outer, k -> new ConcurrentHashMap<>()).put(value, new String[] {owner, field.getName(), Type.getDescriptor(field.getType())});
 	}

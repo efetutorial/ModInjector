@@ -61,7 +61,8 @@ public final class ReflectionPatcher {
 
 			Class<?> owner = ((Member) member).getDeclaringClass();
 			int modifiers = ((Member) member).getModifiers();
-			if (!((AccessibleObject) member).isAccessible() && !Modifier.isPublic(modifiers) && lookup.lookupClass() != owner && lookup.lookupClass() != handlers.get(Type.getInternalName(owner))) throw new IllegalAccessException("no access to " + member);
+			boolean isOwn = lookup.lookupClass() == owner || lookup.lookupClass() == handlers.get(Type.getInternalName(owner));
+			if (!isOwn && !Modifier.isPublic(modifiers) && !((AccessibleObject) member).isAccessible()) throw new IllegalAccessException("no access to " + member);
 			String name = ((Member) member).getName();
 			boolean isStatic = Modifier.isStatic(modifiers);
 			if (member instanceof Method) {

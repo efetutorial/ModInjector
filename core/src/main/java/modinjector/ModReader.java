@@ -33,8 +33,6 @@ import static modinjector.ModResources.modResources;
 
 public final class ModReader {
 
-	// MODS
-
 	public static void readMod(byte[] jar, String name, Map<ModCandidateImpl, Map<String, byte[]>> mods) throws Exception {
 		FabricLoaderImpl loader = FabricLoaderImpl.INSTANCE;
 		Map<String, byte[]> files = readJar(jar);
@@ -42,7 +40,10 @@ public final class ModReader {
 			System.out.println("[Injector] No fabric.mod.json in " + name);
 			return;
 		}
-		LoaderModMetadata metadata = ModMetadataParser.parseMetadata(new ByteArrayInputStream(files.get("fabric.mod.json")), name, Collections.emptyList(), new VersionOverrides(), new DependencyOverrides(loader.getConfigDir()), false);
+		LoaderModMetadata metadata = ModMetadataParser.parseMetadata(
+				new ByteArrayInputStream(files.get("fabric.mod.json")), name, Collections.emptyList(),
+				new VersionOverrides(), new DependencyOverrides(loader.getConfigDir()), false
+		);
 		if (!metadata.loadsInEnvironment(loader.getEnvironmentType())) return;
 		if (loader.isModLoaded(metadata.getId()) || mods.keySet().stream().anyMatch(mod -> hasId(mod, metadata.getId()))) {
 			System.out.println("[Injector] " + metadata.getId() + " is already loaded");
@@ -103,13 +104,18 @@ public final class ModReader {
 
 		for (Map.Entry<String, byte[]> file : files.entrySet()) {
 			String name = file.getKey();
-			if (name.startsWith("META-INF/services/")) modResources.merge(name, file.getValue(), (a, b) -> (new String(a, StandardCharsets.UTF_8) + "\n" + new String(b, StandardCharsets.UTF_8)).getBytes(StandardCharsets.UTF_8));
+			if (name.startsWith("META-INF/services/")) modResources.merge(name, file.getValue(), ModReader::joinLines);
 			else if (!name.startsWith("META-INF/") && !name.equals("fabric.mod.json")) modResources.putIfAbsent(name, file.getValue());
 			if (!name.endsWith(".class") || name.startsWith("META-INF/") || name.endsWith("module-info.class")) continue;
 			name = name.substring(0, name.length() - ".class".length());
 			if (!isMixin(file.getValue())) others.add(file.getValue());
 			else if (listed.contains(name) || plugged.stream().anyMatch(name::startsWith)) mixins.add(file.getValue());
 		}
+	}
+
+	/** Several mods may provide the same service, each of them has its own lines in the file. */
+	private static byte[] joinLines(byte[] first, byte[] second) {
+		return (new String(first, StandardCharsets.UTF_8) + "\n" + new String(second, StandardCharsets.UTF_8)).getBytes(StandardCharsets.UTF_8);
 	}
 
 	public static boolean isMixin(byte[] bytecode) {

@@ -103,7 +103,7 @@ public final class BridgeInstaller {
 		for (Class<?> member : new Class<?>[] {Field.class, Method.class, Executable.class}) {
 			patchJdk(member, m -> {
 				for (AbstractInsnNode insn : m.instructions.toArray()) {
-					if (!(insn instanceof MethodInsnNode) || !((MethodInsnNode) insn).name.equals("getConstantPool")) continue;
+					if (!(insn instanceof MethodInsnNode call) || !call.name.equals("getConstantPool")) continue;
 					m.instructions.insertBefore(insn, new VarInsnNode(Opcodes.ALOAD, 0));
 					m.instructions.insertBefore(insn, new MethodInsnNode(Opcodes.INVOKESTATIC, bridge, "bridgeHolder", "(Ljava/lang/Class;Ljava/lang/Object;)Ljava/lang/Class;", false));
 				}

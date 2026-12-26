@@ -43,6 +43,7 @@ import static modinjector.Redefinitions.redefineClass;
 import static modinjector.State.classLoader;
 import static modinjector.State.handlers;
 import static modinjector.State.modClasses;
+import static modinjector.State.renamed;
 
 public final class MethodOverrides {
 
@@ -52,11 +53,23 @@ public final class MethodOverrides {
 	public static final Map<String, Class<?>> originals = new ConcurrentHashMap<>();
 	/** targetClass.name + desc of inherited methods overridden by mixins. */
 	public static final Set<String> overrides = ConcurrentHashMap.newKeySet();
-	/** Overrides of methods that can't be overridden normally: {parent, method, desc, mod class, whether it is applied}. */
-	public static final List<String[]> forcedOverrides = new ArrayList<>();
+	/** Overrides of methods that can't be overridden normally. */
+	public static final List<ForcedOverride> forcedOverrides = new ArrayList<>();
 	public static final String OVERRIDE = "$override";
 
-	// OVERRIDES
+	/** A class of the mod (child) overrides a method of a game class (owner). */
+	public static final class ForcedOverride {
+
+		final String owner, name, desc, child;
+		boolean isApplied;
+
+		ForcedOverride(String owner, String name, String desc, String child) {
+			this.owner = owner;
+			this.name = name;
+			this.desc = desc;
+			this.child = child;
+		}
+	}
 
 	/** A new method of a loaded class does not get into the vtable, so the jump to it is placed in the method of the parent. */
 	public static void overrideInherited(Class<?> target) throws Exception {
@@ -74,7 +87,8 @@ public final class MethodOverrides {
 
 				String original = Type.getMethodDescriptor(inherited);
 				overrides.add(owner + "." + m.getName() + original);
-				override(parent, m.getName(), original, owner, dynamicCall("(L" + Type.getInternalName(parent) + ";" + original.substring(1), Opcodes.INVOKESTATIC, Type.getInternalName(handler), m.getName(), desc, owner));
+				String type = "(L" + Type.getInternalName(parent) + ";" + original.substring(1);
+				override(parent, m.getName(), original, owner, dynamicCall(type, Opcodes.INVOKESTATIC, Type.getInternalName(handler), m.getName(), desc, owner));
 				break;
 			}
 		}
@@ -130,7 +144,8 @@ public final class MethodOverrides {
 	 */
 	public static void overrideVirtual(Class<?> parent, String name, String desc, String child, InvokeDynamicInsnNode call) throws Exception {
 		ClassNode node = new ClassNode();
-		node.visit(Opcodes.V17, Opcodes.ACC_PUBLIC | Opcodes.ACC_INTERFACE | Opcodes.ACC_ABSTRACT, "modinjector/generated/Virtual_" + System.currentTimeMillis() + "_" + overrides.size(), null, "java/lang/Object", null);
+		String holderName = "modinjector/generated/Virtual_" + System.currentTimeMillis() + "_" + overrides.size();
+		node.visit(Opcodes.V17, Opcodes.ACC_PUBLIC | Opcodes.ACC_INTERFACE | Opcodes.ACC_ABSTRACT, holderName, null, "java/lang/Object", null);
 		MethodNode body = new MethodNode(Opcodes.ACC_PUBLIC, name, desc, null, null);
 		call.desc = "(Ljava/lang/Object;" + desc.substring(1);
 		loadArguments(body, call.desc);
@@ -182,8 +197,19 @@ public final class MethodOverrides {
 			for (MethodNode m : node.methods) {
 				if (!m.name.equals(name) || !m.desc.equals(desc)) continue;
 				m.name += OVERRIDE;
-				if (parent == node) forcedOverrides.add(new String[] {owner, name, desc, node.name, null});
+				if (parent == node) forcedOverrides.add(new ForcedOverride(owner, name, desc, node.name));
 			}
+		}
+	}
+
+	/** Adds jumps to the overrides that do not have them: new ones and those whose owner has just been rebuilt. */
+	public static void applyForcedOverrides(Set<Class<?>> changed) throws Exception {
+		for (ForcedOverride forced : forcedOverrides) {
+			Class<?> owner = findClass(forced.owner);
+			if (forced.isApplied && !changed.contains(owner)) continue;
+			forced.isApplied = true;
+			String child = renamed.getOrDefault(forced.child, forced.child), type = "(L" + forced.owner + ";" + forced.desc.substring(1);
+			override(owner, forced.name, forced.desc, child, dynamicCall(type, Opcodes.INVOKEVIRTUAL, child, forced.name + OVERRIDE, forced.desc, child));
 		}
 	}
 

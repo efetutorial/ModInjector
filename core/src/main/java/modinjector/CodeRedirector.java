@@ -3,6 +3,9 @@ package modinjector;
 import java.lang.invoke.CallSite;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
+import java.lang.invoke.CallSite;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Collections;
@@ -43,6 +46,12 @@ import static modinjector.State.renamed;
 
 public final class CodeRedirector {
 
+	/** Descriptor of {@link Linker#link}. */
+	private static final String LINK_DESC = MethodType.methodType(
+			CallSite.class, MethodHandles.Lookup.class, String.class, MethodType.class, // passed by the JVM
+			int.class, String.class, String.class, String.class, String.class // opcode, owner, name, desc, caller
+	).toMethodDescriptorString();
+
 	public static byte[] patchModClass(ClassNode source) {
 		ClassNode node = modClasses.get(source.name);
 		Map<String, String> types = new HashMap<>(erased);
@@ -75,15 +84,14 @@ public final class CodeRedirector {
 		node.name = self + "$self";
 		for (MethodNode method : node.methods) {
 			for (AbstractInsnNode insn : method.instructions.toArray()) {
-				if (insn instanceof MethodInsnNode && ((MethodInsnNode) insn).owner.equals(self)) {
-					((MethodInsnNode) insn).owner = node.name;
-				} else if (insn instanceof FieldInsnNode && ((FieldInsnNode) insn).owner.equals(self)) {
-					((FieldInsnNode) insn).owner = node.name;
-				} else if (insn instanceof InvokeDynamicInsnNode) {
-					Object[] args = ((InvokeDynamicInsnNode) insn).bsmArgs = ((InvokeDynamicInsnNode) insn).bsmArgs.clone();
+				if (insn instanceof MethodInsnNode call && call.owner.equals(self)) {
+					call.owner = node.name;
+				} else if (insn instanceof FieldInsnNode field && field.owner.equals(self)) {
+					field.owner = node.name;
+				} else if (insn instanceof InvokeDynamicInsnNode indy) {
+					Object[] args = indy.bsmArgs = indy.bsmArgs.clone();
 					for (int i = 0; i < args.length; i++) {
-						if (!(args[i] instanceof Handle) || !((Handle) args[i]).getOwner().equals(self)) continue;
-						Handle handle = (Handle) args[i];
+						if (!(args[i] instanceof Handle handle) || !handle.getOwner().equals(self)) continue;
 						args[i] = new Handle(handle.getTag(), node.name, handle.getName(), handle.getDesc(), handle.isInterface());
 					}
 				}
@@ -113,8 +121,7 @@ public final class CodeRedirector {
 			for (AbstractInsnNode insn : method.instructions.toArray()) {
 				int opcode = insn.getOpcode();
 
-				if (insn instanceof FieldInsnNode) {
-					FieldInsnNode f = (FieldInsnNode) insn;
+				if (insn instanceof FieldInsnNode f) {
 					if (target == null && f.owner.equals(node.name)) continue;
 					boolean isAdded = f.owner.equals(target) && added.contains(f.name + f.desc);
 					if (!isAdded && !(ownCode && isRestricted(f.owner, f.name, f.desc, hierarchy, remapper))) continue;
@@ -122,51 +129,60 @@ public final class CodeRedirector {
 					String self = opcode == Opcodes.GETFIELD || opcode == Opcodes.PUTFIELD ? "L" + f.owner + ";" : "";
 					boolean isGet = opcode == Opcodes.GETFIELD || opcode == Opcodes.GETSTATIC;
 					method.instructions.set(insn, dynamicCall(isGet ? "(" + self + ")" + f.desc : "(" + self + f.desc + ")V", isAdded ? -opcode : opcode, f.owner, f.name, f.desc, caller));
-				} else if (insn instanceof MethodInsnNode) {
-					MethodInsnNode call = (MethodInsnNode) insn;
+				} else if (insn instanceof MethodInsnNode call) {
 					if (target == null && opcode == Opcodes.INVOKESTATIC && call.owner.equals(node.name)) continue;
 
 					if (call.name.equals("<init>")) {
 						TypeInsnNode allocation = allocations.poll();
 						if (allocation == null || !ownCode || !isRestricted(call.owner, call.name, call.desc, hierarchy, remapper)) continue;
 
-						Set<Object> labels = new HashSet<>(); // frames use them to refer to an object that is not created yet
-						for (AbstractInsnNode p = allocation.getPrevious(); p != null && p.getOpcode() < 0; p = p.getPrevious()) labels.add(p);
-						for (AbstractInsnNode frame : method.instructions) {
-							if (frame instanceof FrameNode && ((FrameNode) frame).stack != null) ((FrameNode) frame).stack.removeAll(labels);
-						}
-						AbstractInsnNode dup = allocation;
-						while (dup.getOpcode() != Opcodes.DUP) dup = dup.getNext();
-						method.instructions.remove(dup);
-						method.instructions.remove(allocation);
+						removeAllocation(method, allocation);
 						method.instructions.set(insn, dynamicCall(factoryDesc(call.owner, call.desc), Opcodes.NEW, call.owner, call.name, call.desc, caller));
 					} else if (call.owner.equals(target) && moved.contains(call.name + call.desc)) {
 						method.instructions.set(insn, new MethodInsnNode(Opcodes.INVOKESTATIC, handlersName, call.name, remapper.mapMethodDesc(staticDesc(opcode, call)), false));
-					} else if (ownCode && (isRestricted(call.owner, call.name, call.desc, hierarchy, remapper) || opcode == Opcodes.INVOKESPECIAL && (target != null || call.owner.equals(node.superName) && (!modClasses.containsKey(call.owner) || !forcedOverrides.isEmpty())))) {
+					} else if (ownCode && (isRestricted(call.owner, call.name, call.desc, hierarchy, remapper) || opcode == Opcodes.INVOKESPECIAL && (target != null || isSuperCallOfGame(node, call)))) {
 						method.instructions.set(insn, dynamicCall(staticDesc(opcode, call), opcode, call.owner, call.name, call.desc, caller));
 					}
-				} else if (insn instanceof InvokeDynamicInsnNode) {
-					Object[] args = ((InvokeDynamicInsnNode) insn).bsmArgs = ((InvokeDynamicInsnNode) insn).bsmArgs.clone(); // the array is shared with copies of the method
+				} else if (insn instanceof InvokeDynamicInsnNode indy) {
+					Object[] args = indy.bsmArgs = indy.bsmArgs.clone(); // the array is shared with copies of the method
 					for (int j = 0; j < args.length; j++) {
-						if (args[j] instanceof Handle) args[j] = redirectHandle((Handle) args[j], node, target, handlersName, moved, ownCode, hierarchy, remapper);
+						if (args[j] instanceof Handle handle) args[j] = redirectHandle(handle, node, target, handlersName, moved, ownCode, hierarchy, remapper);
 					}
 				} else if (opcode == Opcodes.NEW) {
 					allocations.push((TypeInsnNode) insn);
-				} else if (ownCode && opcode == Opcodes.CHECKCAST && isConvertible(((TypeInsnNode) insn).desc)) {
-					String type = ((TypeInsnNode) insn).desc;
-					method.instructions.set(insn, dynamicCall("(Ljava/lang/Object;)L" + type + ";", opcode, type, "", "", caller));
-				} else if (ownCode && (opcode == Opcodes.INSTANCEOF && isConvertible(((TypeInsnNode) insn).desc)
-						|| (opcode == Opcodes.INSTANCEOF || opcode == Opcodes.ANEWARRAY && !accessors.containsKey(((TypeInsnNode) insn).desc)) && isHidden(((TypeInsnNode) insn).desc, types))) {
-					String type = ((TypeInsnNode) insn).desc;
-					method.instructions.set(insn, dynamicCall(opcode == Opcodes.INSTANCEOF ? "(Ljava/lang/Object;)Z" : "(I)[L" + type + ";", opcode, type, "", "", caller));
-				} else if (ownCode && insn instanceof LdcInsnNode && ((LdcInsnNode) insn).cst instanceof Type) {
-					Type type = (Type) ((LdcInsnNode) insn).cst;
+				} else if (ownCode && insn instanceof TypeInsnNode typeInsn) {
+					String type = typeInsn.desc, desc = switch (opcode) {
+						case Opcodes.CHECKCAST -> isConvertible(type) ? "(Ljava/lang/Object;)L" + type + ";" : null;
+						case Opcodes.INSTANCEOF -> isConvertible(type) || isHidden(type, types) ? "(Ljava/lang/Object;)Z" : null;
+						case Opcodes.ANEWARRAY -> !accessors.containsKey(type) && isHidden(type, types) ? "(I)[L" + type + ";" : null;
+						default -> null;
+					};
+					if (desc != null) method.instructions.set(insn, dynamicCall(desc, opcode, type, "", "", caller));
+				} else if (ownCode && insn instanceof LdcInsnNode ldc && ldc.cst instanceof Type type) {
 					if (type.getSort() == Type.OBJECT && isHidden(type.getInternalName(), types)) {
 						method.instructions.set(insn, dynamicCall("()Ljava/lang/Class;", Opcodes.LDC, type.getInternalName(), "", "", caller));
 					}
 				}
 			}
 		}
+	}
+
+	/** A super call from a class of the mod to a method that may have an override known only to {@link MethodOverrides#linkSuper}. */
+	private static boolean isSuperCallOfGame(ClassNode node, MethodInsnNode call) {
+		return call.owner.equals(node.superName) && (!modClasses.containsKey(call.owner) || !forcedOverrides.isEmpty());
+	}
+
+	/** Removes NEW and DUP of an object that is now created by a single call. */
+	private static void removeAllocation(MethodNode method, TypeInsnNode allocation) {
+		Set<Object> labels = new HashSet<>(); // frames use them to refer to an object that is not created yet
+		for (AbstractInsnNode p = allocation.getPrevious(); p != null && p.getOpcode() < 0; p = p.getPrevious()) labels.add(p);
+		for (AbstractInsnNode insn : method.instructions) {
+			if (insn instanceof FrameNode frame && frame.stack != null) frame.stack.removeAll(labels);
+		}
+		AbstractInsnNode dup = allocation;
+		while (dup.getOpcode() != Opcodes.DUP) dup = dup.getNext();
+		method.instructions.remove(dup);
+		method.instructions.remove(allocation);
 	}
 
 	public static boolean isRestricted(String owner, String name, String desc, Set<String> hierarchy, SimpleRemapper remapper) {
@@ -229,7 +245,7 @@ public final class CodeRedirector {
 	public static InvokeDynamicInsnNode dynamicCall(String type, int opcode, String owner, String name, String desc, String caller) {
 		if (opcode == Opcodes.PUTFIELD || opcode == Opcodes.PUTSTATIC) written.add(Arrays.asList(owner, name));
 		Handle bootstrap = new Handle(Opcodes.H_INVOKESTATIC, Type.getInternalName(Linker.class), "link",
-				"(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/invoke/CallSite;", false);
+				LINK_DESC, false);
 		return new InvokeDynamicInsnNode("link", type, bootstrap, opcode, owner, name, desc, caller == null ? owner : caller);
 	}
 }

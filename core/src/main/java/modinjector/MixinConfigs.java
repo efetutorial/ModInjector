@@ -36,7 +36,7 @@ import org.spongepowered.asm.service.IMixinService;
 import org.spongepowered.asm.service.MixinService;
 
 import static modinjector.ClassTools.findClass;
-import static modinjector.ClassTools.getClassBytes;
+import static modinjector.ClassTools.bytesAfterMixins;
 import static modinjector.ClassTools.printDebugClasses;
 import static modinjector.ClassTools.readClass;
 import static modinjector.ClassTools.supertypes;
@@ -151,7 +151,7 @@ public final class MixinConfigs {
 			for (int i = 0; i < annotation.values.size(); i += 2) {
 				if (!(annotation.values.get(i + 1) instanceof List)) continue; // priority, remap
 				for (Object target : (List<?>) annotation.values.get(i + 1)) { // value = Type, targets = String
-					targets.add(target instanceof Type ? ((Type) target).getInternalName() : target.toString().replace('.', '/'));
+					targets.add(target instanceof Type type ? type.getInternalName() : target.toString().replace('.', '/'));
 				}
 			}
 		}
@@ -183,7 +183,7 @@ public final class MixinConfigs {
 		prepareConfigsMethod.invoke(processor, MixinEnvironment.getCurrentEnvironment(), extensionsField.get(processor));
 
 		Map<Class<?>, byte[]> bytesAfter = new HashMap<>();
-		for (Class<?> klass : changed) bytesAfter.put(klass, getClassBytes(knotClassDelegate, klass.getName()));
+		for (Class<?> klass : changed) bytesAfter.put(klass, bytesAfterMixins(knotClassDelegate, klass.getName()));
 
 		List<Class<?>> keys = new ArrayList<>(bytesAfter.keySet()); // parents before children
 		keys.sort(Comparator.comparingInt(klass -> supertypes(klass, new HashSet<>()).size()));

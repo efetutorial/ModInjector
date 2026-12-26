@@ -24,8 +24,7 @@ public final class KeyMappings {
 	public static void redirectKeys(ClassNode node) {
 		for (MethodNode method : node.methods) {
 			for (AbstractInsnNode insn : method.instructions.toArray()) {
-				if (!(insn instanceof MethodInsnNode) || !((MethodInsnNode) insn).owner.equals(KEYS) || !((MethodInsnNode) insn).name.equals("registerKeyMapping")) continue;
-				MethodInsnNode call = (MethodInsnNode) insn;
+				if (!(insn instanceof MethodInsnNode call) || !call.owner.equals(KEYS) || !call.name.equals("registerKeyMapping")) continue;
 				if (Type.getArgumentTypes(call.desc).length == 1) method.instructions.insertBefore(call, new InsnNode(Opcodes.ACONST_NULL));
 				method.maxStack++;
 				method.instructions.insert(call, new TypeInsnNode(Opcodes.CHECKCAST, Type.getReturnType(call.desc).getInternalName()));

@@ -1,7 +1,6 @@
 package modinjector;
 
-import java.lang.reflect.Method;
-import java.util.Iterator;
+import java.util.List;
 import java.util.Objects;
 
 import org.objectweb.asm.tree.AbstractInsnNode;
@@ -9,7 +8,6 @@ import org.objectweb.asm.tree.AnnotationNode;
 import org.objectweb.asm.tree.FieldInsnNode;
 import org.objectweb.asm.tree.FrameNode;
 import org.objectweb.asm.tree.IincInsnNode;
-import org.objectweb.asm.tree.InsnList;
 import org.objectweb.asm.tree.IntInsnNode;
 import org.objectweb.asm.tree.LdcInsnNode;
 import org.objectweb.asm.tree.LineNumberNode;
@@ -20,9 +18,12 @@ import org.objectweb.asm.tree.VarInsnNode;
 
 public final class CodeComparison {
 
+	private static final String MIXIN_MERGED = "Lorg/spongepowered/asm/mixin/transformer/meta/MixinMerged;";
+
 	/** Mixin changes owners and names of lambdas, so only opcodes and field names are compared. */
 	public static boolean isSameKind(AbstractInsnNode a, AbstractInsnNode b) {
-		return a.getOpcode() == b.getOpcode() && (!(a instanceof FieldInsnNode) || ((FieldInsnNode) a).name.equals(((FieldInsnNode) b).name));
+		if (a.getOpcode() != b.getOpcode()) return false;
+		return !(a instanceof FieldInsnNode first && b instanceof FieldInsnNode second) || first.name.equals(second.name);
 	}
 
 	public static MethodNode cloneMethod(MethodNode node) {
@@ -31,125 +32,48 @@ public final class CodeComparison {
 		return copy;
 	}
 
-	// Method insn compare
-
-	public static void normalize(MethodNode m) {
-		// remove debug information and frames
-		for (Iterator<AbstractInsnNode> it = m.instructions.iterator(); it.hasNext(); ) {
-			AbstractInsnNode insn = it.next();
-			if (insn instanceof LineNumberNode
-					|| insn instanceof FrameNode) {
-				it.remove();
-			}
+	/** Removes everything that does not affect what the method does: debug information and frames. */
+	public static void normalize(MethodNode method) {
+		for (AbstractInsnNode insn : method.instructions.toArray()) {
+			if (insn instanceof LineNumberNode || insn instanceof FrameNode) method.instructions.remove(insn);
 		}
-
-		m.localVariables = null;
-		m.tryCatchBlocks = null;
+		method.localVariables = null;
+		method.tryCatchBlocks = null;
 	}
 
-	public static boolean compareMethods(MethodNode m1, MethodNode m2) {
-		InsnList i1 = m1.instructions;
-		InsnList i2 = m2.instructions;
+	/** Do two normalized methods have the same code and come from the same mixin. */
+	public static boolean compareMethods(MethodNode a, MethodNode b) {
+		if ((a.visibleAnnotations == null) != (b.visibleAnnotations == null)) return false;
+		String mixin = mixinOf(a);
+		if (mixin != null && !mixin.equalsIgnoreCase(mixinOf(b))) return false;
 
-		boolean annotations1 = m1.visibleAnnotations != null;
-		boolean annotations2 = m2.visibleAnnotations != null;
-
-		if (annotations1 != annotations2) {
-			return false;
-		}
-
-		if (annotations1) {
-			String classMixinFirst = null;
-			String classMixinSecond = null;
-
-			for (AnnotationNode annotation : m1.visibleAnnotations) {
-				if (!annotation.desc.equals("Lorg/spongepowered/asm/mixin/transformer/meta/MixinMerged;")) {
-					continue;
-				}
-
-				classMixinFirst = (String) annotation.values.get(1);
-				break;
-			}
-
-			for (AnnotationNode annotation : m2.visibleAnnotations) {
-				if (!annotation.desc.equals("Lorg/spongepowered/asm/mixin/transformer/meta/MixinMerged;")) {
-					continue;
-				}
-
-				classMixinSecond = (String) annotation.values.get(1);
-				break;
-			}
-
-			if (classMixinFirst != null && !classMixinFirst.equalsIgnoreCase(classMixinSecond)) {
-				return false;
-			}
-		}
-
-		if (i1.size() != i2.size()) {
-			return false;
-		}
-
-		for (int i = 0; i < i1.size(); i++) {
-			AbstractInsnNode a = i1.get(i);
-			AbstractInsnNode b = i2.get(i);
-
-			if (!compareInsn(a, b)) {
-				return false;
-			}
+		if (a.instructions.size() != b.instructions.size()) return false;
+		for (int i = 0; i < a.instructions.size(); i++) {
+			if (!compareInsn(a.instructions.get(i), b.instructions.get(i))) return false;
 		}
 		return true;
 	}
 
-	public static boolean compareInsn(AbstractInsnNode a, AbstractInsnNode b) {
-		if (a.getType() != b.getType()) return false;
-		if (a.getOpcode() != b.getOpcode()) return false;
-
-		switch (a.getType()) {
-			case AbstractInsnNode.VAR_INSN:
-				return ((VarInsnNode) a).var == ((VarInsnNode) b).var;
-
-			case AbstractInsnNode.INT_INSN:
-				return ((IntInsnNode) a).operand == ((IntInsnNode) b).operand;
-
-			case AbstractInsnNode.TYPE_INSN:
-				return ((TypeInsnNode) a).desc.equals(((TypeInsnNode) b).desc);
-
-			case AbstractInsnNode.FIELD_INSN:
-				FieldInsnNode f1 = (FieldInsnNode) a;
-				FieldInsnNode f2 = (FieldInsnNode) b;
-				return f1.owner.equals(f2.owner)
-						&& f1.name.equals(f2.name)
-						&& f1.desc.equals(f2.desc);
-
-			case AbstractInsnNode.METHOD_INSN:
-				MethodInsnNode m1 = (MethodInsnNode) a;
-				MethodInsnNode m2 = (MethodInsnNode) b;
-				return m1.owner.equals(m2.owner)
-						&& m1.name.equals(m2.name)
-						&& m1.desc.equals(m2.desc);
-
-			case AbstractInsnNode.LDC_INSN:
-				return Objects.equals(
-						((LdcInsnNode) a).cst,
-						((LdcInsnNode) b).cst
-				);
-
-			case AbstractInsnNode.IINC_INSN:
-				IincInsnNode i1 = (IincInsnNode) a;
-				IincInsnNode i2 = (IincInsnNode) b;
-				return i1.var == i2.var && i1.incr == i2.incr;
-
-			case AbstractInsnNode.JUMP_INSN:
-				// labels are ignored
-				return true;
-
-			case AbstractInsnNode.LOOKUPSWITCH_INSN:
-			case AbstractInsnNode.TABLESWITCH_INSN:
-				// simplified: considered equal
-				return true;
-
-			default:
-				return true;
+	/** The mixin that added the method, null if there is none. */
+	private static String mixinOf(MethodNode method) {
+		List<AnnotationNode> annotations = method.visibleAnnotations == null ? List.of() : method.visibleAnnotations;
+		for (AnnotationNode annotation : annotations) {
+			if (annotation.desc.equals(MIXIN_MERGED)) return (String) annotation.values.get(1); // {"mixin", its name, ...}
 		}
+		return null;
+	}
+
+	/** Jumps and switches are considered equal wherever they lead. */
+	public static boolean compareInsn(AbstractInsnNode a, AbstractInsnNode b) {
+		if (a.getType() != b.getType() || a.getOpcode() != b.getOpcode()) return false;
+
+		if (a instanceof VarInsnNode x && b instanceof VarInsnNode y) return x.var == y.var;
+		if (a instanceof IntInsnNode x && b instanceof IntInsnNode y) return x.operand == y.operand;
+		if (a instanceof TypeInsnNode x && b instanceof TypeInsnNode y) return x.desc.equals(y.desc);
+		if (a instanceof LdcInsnNode x && b instanceof LdcInsnNode y) return Objects.equals(x.cst, y.cst);
+		if (a instanceof IincInsnNode x && b instanceof IincInsnNode y) return x.var == y.var && x.incr == y.incr;
+		if (a instanceof FieldInsnNode x && b instanceof FieldInsnNode y) return x.owner.equals(y.owner) && x.name.equals(y.name) && x.desc.equals(y.desc);
+		if (a instanceof MethodInsnNode x && b instanceof MethodInsnNode y) return x.owner.equals(y.owner) && x.name.equals(y.name) && x.desc.equals(y.desc);
+		return true;
 	}
 }

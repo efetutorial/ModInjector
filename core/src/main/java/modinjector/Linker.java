@@ -60,7 +60,7 @@ public final class Linker {
 	public static int findEarlierLabel(Object[] labels, int found, Object value, int start) {
 		if (value == null) return found;
 		for (int i = start; i < found && i < labels.length; i++) {
-			if (labels[i] instanceof Class && proxied.containsKey(Type.getInternalName((Class<?>) labels[i])) && findConverted((Class<?>) labels[i], value) != null) return i;
+			if (labels[i] instanceof Class<?> type && proxied.containsKey(Type.getInternalName(type)) && findConverted(type, value) != null) return i;
 		}
 		return found;
 	}

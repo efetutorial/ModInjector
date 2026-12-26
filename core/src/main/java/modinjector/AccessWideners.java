@@ -5,6 +5,7 @@ import java.lang.reflect.Modifier;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -45,32 +46,59 @@ public final class AccessWideners {
 				FabricLauncherBase.getLauncher().getMappingConfiguration().getRuntimeNamespace()
 		);
 
-		String[] lines = accessWidener.split("\\R");
-		for (int i = 1; i < lines.length; i++) {
-			String[] entry = lines[i].replaceFirst("#.*", "").trim().split("\\s+"); // access kind owner [name desc]
-			if (entry[0].endsWith("extend-enum") && FabricLauncherBase.getLauncher().isClassLoaded(entry[1].replace('/', '.'))) {
-				throw new UnsupportedOperationException("The mod adds " + entry[2] + " to " + entry[1] + ", constants of a loaded enum can't be changed");
-			}
-			if (entry.length < 3 || !Arrays.asList("class", "method", "field").contains(entry[1])) continue;
-			if (!FabricLauncherBase.getLauncher().isClassLoaded(entry[2].replace('/', '.'))) continue;
+		for (String line : accessWidener.split("\\R")) {
+			Entry entry = Entry.parse(line);
+			if (entry != null && FabricLauncherBase.getLauncher().isClassLoaded(entry.owner.replace('/', '.'))) apply(entry);
+		}
+	}
 
-			boolean extendable = entry[0].endsWith("extendable");
-			if (extendable && !opened.contains(entry[2])) openLoadedClass(entry[2], lines[i]);
-			if (extendable && entry.length == 5 && !entry[3].equals("<init>")) forceOverrides(entry[2], entry[3], entry[4]);
-			if (entry.length == 5) widened.add((entry[3].equals("<init>") ? entry[2] : "") + entry[3] + entry[4]);
+	/** A line of an access widener, name and desc are null when it is about a class. */
+	private record Entry(String access, String owner, String name, String desc, String line) {
 
-			Class<?> owner = findClass(entry[2]);
-			if (entry.length == 5 && entry[3].equals("<init>") && modClasses.values().stream().anyMatch(node -> node.superName.equals(entry[2]))) {
-				for (Constructor<?> c : owner.getDeclaredConstructors()) {
-					if (Modifier.isPrivate(c.getModifiers()) && Type.getConstructorDescriptor(c).equals(entry[4]) && !openConstructor(owner, c)) System.out.println("[Injector] This JVM can't call private constructor from a subclass: " + lines[i]);
-				}
+		/** null - there is nothing to do with this line. */
+		static Entry parse(String line) {
+			String[] words = line.replaceFirst("#.*", "").trim().split("\\s+"); // access kind owner [name desc]
+			if (words[0].endsWith("extend-enum") && FabricLauncherBase.getLauncher().isClassLoaded(words[1].replace('/', '.'))) {
+				throw new UnsupportedOperationException("The mod adds " + words[2] + " to " + words[1] + ", constants of a loaded enum can't be changed");
 			}
-			boolean hiddenConstructor = extendable && Arrays.stream(owner.getDeclaredConstructors()).anyMatch(c -> (c.getModifiers() & (Modifier.PUBLIC | Modifier.PROTECTED | Modifier.PRIVATE)) == 0);
-			if (isAccessible(owner) && !hiddenConstructor) continue;
-			if (!isAccessible(owner)) erased.put(entry[2], accessibleSuper(owner));
-			for (ClassNode node : modClasses.values()) {
-				if (node.superName.equals(entry[2])) renamed.put(node.name, entry[2].substring(0, entry[2].lastIndexOf('/') + 1) + node.name.replace('/', '_'));
-			}
+			if (words.length < 3 || !List.of("class", "method", "field").contains(words[1])) return null;
+			boolean isMember = words.length == 5;
+			return new Entry(words[0], words[2], isMember ? words[3] : null, isMember ? words[4] : null, line);
+		}
+
+		boolean isExtendable() {
+			return access.endsWith("extendable");
+		}
+
+		boolean isConstructor() {
+			return "<init>".equals(name);
+		}
+	}
+
+	private static void apply(Entry entry) throws Exception {
+		if (entry.isExtendable() && !opened.contains(entry.owner)) openLoadedClass(entry.owner, entry.line);
+		if (entry.isExtendable() && entry.name != null && !entry.isConstructor()) forceOverrides(entry.owner, entry.name, entry.desc);
+		if (entry.name != null) widened.add((entry.isConstructor() ? entry.owner : "") + entry.name + entry.desc);
+
+		Class<?> owner = findClass(entry.owner);
+		List<ClassNode> children = modClasses.values().stream().filter(node -> node.superName.equals(entry.owner)).toList();
+		if (entry.isConstructor() && !children.isEmpty()) openPrivateConstructor(owner, entry);
+
+		boolean hasHiddenConstructor = entry.isExtendable() && Arrays.stream(owner.getDeclaredConstructors()).anyMatch(c -> isPackagePrivate(c.getModifiers()));
+		if (isAccessible(owner) && !hasHiddenConstructor) return;
+		if (!isAccessible(owner)) erased.put(entry.owner, accessibleSuper(owner));
+		String ownerPackage = entry.owner.substring(0, entry.owner.lastIndexOf('/') + 1);
+		for (ClassNode child : children) renamed.put(child.name, ownerPackage + child.name.replace('/', '_'));
+	}
+
+	private static boolean isPackagePrivate(int modifiers) {
+		return (modifiers & (Modifier.PUBLIC | Modifier.PROTECTED | Modifier.PRIVATE)) == 0;
+	}
+
+	private static void openPrivateConstructor(Class<?> owner, Entry entry) {
+		for (Constructor<?> constructor : owner.getDeclaredConstructors()) {
+			if (!Modifier.isPrivate(constructor.getModifiers()) || !Type.getConstructorDescriptor(constructor).equals(entry.desc)) continue;
+			if (!openConstructor(owner, constructor)) System.out.println("[Injector] This JVM can't call private constructor from a subclass: " + entry.line);
 		}
 	}
 
@@ -84,6 +112,9 @@ public final class AccessWideners {
 		else System.out.println("[Injector] This JVM can't extend loaded final or sealed class: " + line);
 		if (!Modifier.isFinal(clazz.getModifiers())) return;
 		// methods of a final class are not in the vtable
-		for (MethodNode m : node.methods) if ((m.access & (Opcodes.ACC_STATIC | Opcodes.ACC_PRIVATE)) == 0 && !m.name.startsWith("<")) forceOverrides(name, m.name, m.desc);
+		for (MethodNode m : node.methods) {
+			boolean isVirtual = (m.access & (Opcodes.ACC_STATIC | Opcodes.ACC_PRIVATE)) == 0 && !m.name.startsWith("<");
+			if (isVirtual) forceOverrides(name, m.name, m.desc);
+		}
 	}
 }

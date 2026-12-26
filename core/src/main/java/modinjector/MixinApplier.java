@@ -53,10 +53,9 @@ import static modinjector.Assets.call;
 import static modinjector.ClassTools.accessibleSuper;
 import static modinjector.ClassTools.findClass;
 import static modinjector.ClassTools.findTarget;
-import static modinjector.ClassTools.getClassBytes;
+import static modinjector.ClassTools.bytesAfterMixins;
 import static modinjector.ClassTools.isAccessible;
 import static modinjector.ClassTools.loadClasses;
-import static modinjector.ClassTools.newWriter;
 import static modinjector.ClassTools.printDebugClasses;
 import static modinjector.ClassTools.readClass;
 import static modinjector.ClassTools.toByteArray;
@@ -173,23 +172,8 @@ public final class MixinApplier {
 		after.recordComponents = before.recordComponents;
 		after.access = before.access;
 
-		for (ClassNode node : Arrays.asList(after, external)) {
-			for (MethodNode mn : node.methods) {
-				for (AbstractInsnNode insn : mn.instructions) {
-					if (insn instanceof MethodInsnNode) {
-						MethodInsnNode call = (MethodInsnNode) insn;
-						if (call.owner.equals(after.name)) call.name = renamed.getOrDefault(call.name, call.name);
-					} else if (insn instanceof InvokeDynamicInsnNode) {
-						Object[] args = ((InvokeDynamicInsnNode) insn).bsmArgs = ((InvokeDynamicInsnNode) insn).bsmArgs.clone();
-						for (int i = 0; i < args.length; i++) {
-							if (!(args[i] instanceof Handle)) continue;
-							Handle handle = (Handle) args[i];
-							if (handle.getOwner().equals(after.name)) args[i] = new Handle(handle.getTag(), handle.getOwner(), renamed.getOrDefault(handle.getName(), handle.getName()), handle.getDesc(), handle.isInterface());
-						}
-					}
-				}
-			}
-		}
+		renameCalls(after, after.name, renamed);
+		renameCalls(external, after.name, renamed);
 
 		copyDefaults(after, external, original.keySet());
 		if (!external.methods.isEmpty()) {
@@ -214,6 +198,30 @@ public final class MixinApplier {
 		return bytes;
 	}
 
+	/** Changes names of methods of owner in calls and method references. */
+	private static void renameCalls(ClassNode node, String owner, Map<String, String> names) {
+		for (MethodNode method : node.methods) {
+			for (AbstractInsnNode insn : method.instructions) {
+				if (insn instanceof MethodInsnNode call && call.owner.equals(owner)) call.name = names.getOrDefault(call.name, call.name);
+				if (!(insn instanceof InvokeDynamicInsnNode indy)) continue;
+				indy.bsmArgs = indy.bsmArgs.clone(); // the array is shared with copies of the method
+				for (int i = 0; i < indy.bsmArgs.length; i++) {
+					if (!(indy.bsmArgs[i] instanceof Handle handle) || !handle.getOwner().equals(owner)) continue;
+					String name = names.getOrDefault(handle.getName(), handle.getName());
+					indy.bsmArgs[i] = new Handle(handle.getTag(), owner, name, handle.getDesc(), handle.isInterface());
+				}
+			}
+		}
+	}
+
+	/** The class whose name an instruction contains, an empty string if there is none. */
+	private static String mentionedClass(AbstractInsnNode insn) {
+		if (insn instanceof TypeInsnNode type) return type.desc;
+		if (insn instanceof MethodInsnNode call) return call.owner;
+		if (insn instanceof FieldInsnNode field) return field.owner;
+		return "";
+	}
+
 	/** Mixin puts inner classes of mixins in the package of targetClass, but the mixin code has moved to another one. They become public here. */
 	public static void defineInnerClasses(ClassNode external, String owner, String handlersName, Set<String> moved, Set<String> added, Map<String, String> types) throws Exception {
 		Field delegate = classLoader.getClass().getDeclaredField("delegate");
@@ -225,9 +233,9 @@ public final class MixinApplier {
 		while (!queue.isEmpty()) {
 			for (MethodNode method : queue.poll().methods) {
 				for (AbstractInsnNode insn : method.instructions) {
-					String name = insn instanceof TypeInsnNode ? ((TypeInsnNode) insn).desc : insn instanceof MethodInsnNode ? ((MethodInsnNode) insn).owner : insn instanceof FieldInsnNode ? ((FieldInsnNode) insn).owner : "";
+					String name = mentionedClass(insn);
 					if (!generated.matcher(name).matches() || !known.add(name)) continue;
-					ClassNode inner = readClass(getClassBytes(delegate.get(classLoader), name.replace('/', '.')));
+					ClassNode inner = readClass(bytesAfterMixins(delegate.get(classLoader), name.replace('/', '.')));
 					queue.add(inner);
 					redirect(inner, owner, handlersName, moved, added, Collections.emptySet(), types);
 					int hidden = Opcodes.ACC_PRIVATE | Opcodes.ACC_PROTECTED;
@@ -259,7 +267,7 @@ public final class MixinApplier {
 
 		redirect(external, owner, external.name, moved, added, hierarchy, types);
 		guardWrappers(external);
-		ClassWriter cw = newWriter(ClassWriter.COMPUTE_MAXS | ClassWriter.COMPUTE_FRAMES);
+		ClassWriter cw = new KnotClassWriter(ClassWriter.COMPUTE_MAXS | ClassWriter.COMPUTE_FRAMES);
 		external.accept(new ClassRemapper(cw, new SimpleRemapper(types)));
 		byte[] bytes = cw.toByteArray();
 		if (printDebugClasses) Files.write(new File(external.name.substring(external.name.lastIndexOf('/') + 1) + ".class").toPath(), bytes);
@@ -282,7 +290,7 @@ public final class MixinApplier {
 			List<AbstractInsnNode> init = new ArrayList<>();
 			for (MethodNode m : mixin.methods) if (m.name.equals("<init>")) init = code(m);
 			int parentCall = 0;
-			while (!(init.get(parentCall) instanceof MethodInsnNode) || !((MethodInsnNode) init.get(parentCall)).name.equals("<init>")) parentCall++;
+			while (!(init.get(parentCall) instanceof MethodInsnNode call && call.name.equals("<init>"))) parentCall++;
 			init = init.subList(parentCall + 1, init.size() - 1); // without super() and return
 			int from = init.isEmpty() ? -1 : indexOf(code(constructor), init);
 			if (from < 0) continue;
@@ -429,7 +437,8 @@ public final class MixinApplier {
 	/** Names of methods that came from mixins are different each time they are applied. */
 	public static boolean isSameInitializer(AbstractInsnNode a, AbstractInsnNode b) {
 		if (compareInsn(a, b)) return true;
-		return a instanceof MethodInsnNode && isSameKind(a, b) && ((MethodInsnNode) a).name.contains("$") && ((MethodInsnNode) b).name.contains("$") && ((MethodInsnNode) a).desc.equals(((MethodInsnNode) b).desc);
+		if (!isSameKind(a, b) || !(a instanceof MethodInsnNode first) || !(b instanceof MethodInsnNode second)) return false;
+		return first.name.contains("$") && second.name.contains("$") && first.desc.equals(second.desc);
 	}
 
 	public static List<AbstractInsnNode> code(MethodNode method) {

@@ -76,12 +76,14 @@ public final class GameRewriter {
 			if (!proxied.isEmpty()) changed |= redirectTypeChecks(method, bridge, !node.name.startsWith("java/"));
 			for (AbstractInsnNode insn : method.instructions.toArray()) {
 				AbstractInsnNode replacement = null;
-				String type = insn instanceof TypeInsnNode ? ((TypeInsnNode) insn).desc : null;
+				String type = insn instanceof TypeInsnNode typeInsn ? typeInsn.desc : null;
 				Object value = inlined.isEmpty() ? null : constant(insn);
 				if ((insn.getOpcode() == Opcodes.INSTANCEOF || insn.getOpcode() == Opcodes.CHECKCAST) && isConvertible(type)) {
 					boolean isCast = insn.getOpcode() == Opcodes.CHECKCAST;
 					method.instructions.insertBefore(insn, new LdcInsnNode(Type.getObjectType(type)));
-					MethodInsnNode call = new MethodInsnNode(Opcodes.INVOKESTATIC, bridge, isCast ? "bridgeCast" : "bridgeIsInstance", "(Ljava/lang/Object;Ljava/lang/Class;)" + (isCast ? "Ljava/lang/Object;" : "Z"), false);
+					MethodInsnNode call = isCast
+							? new MethodInsnNode(Opcodes.INVOKESTATIC, bridge, "bridgeCast", "(Ljava/lang/Object;Ljava/lang/Class;)Ljava/lang/Object;", false)
+							: new MethodInsnNode(Opcodes.INVOKESTATIC, bridge, "bridgeIsInstance", "(Ljava/lang/Object;Ljava/lang/Class;)Z", false);
 					if (isCast) method.instructions.insertBefore(insn, call); // the check itself stays
 					else replacement = call;
 					hasCasts = changed = true;
@@ -129,8 +131,8 @@ public final class GameRewriter {
 			} else if (opcode == Opcodes.ARETURN && method.desc.endsWith(")Ljava/lang/Object;")
 					|| (opcode == Opcodes.PUTFIELD || opcode == Opcodes.PUTSTATIC) && isObject(Type.getType(((FieldInsnNode) insn).desc))) {
 				method.instructions.insertBefore(insn, unwrapCall(owner));
-			} else if (insn instanceof MethodInsnNode && !((MethodInsnNode) insn).name.startsWith("bridge") && !isReflectiveCall(((MethodInsnNode) insn).owner, ((MethodInsnNode) insn).name)) {
-				method.maxLocals = Math.max(method.maxLocals, unwrapArguments(method, insn, Type.getArgumentTypes(((MethodInsnNode) insn).desc), firstLocal, owner));
+			} else if (insn instanceof MethodInsnNode call && !call.name.startsWith("bridge") && !isReflectiveCall(call.owner, call.name)) {
+				method.maxLocals = Math.max(method.maxLocals, unwrapArguments(method, insn, Type.getArgumentTypes(call.desc), firstLocal, owner));
 			}
 		}
 	}
@@ -191,7 +193,7 @@ public final class GameRewriter {
 				Object[] args = indy.bsmArgs.clone();
 				boolean hasProxied = false;
 				for (int i = 0; i < args.length; i++) {
-					hasProxied |= args[i] instanceof Type && ((Type) args[i]).getSort() == Type.OBJECT && proxied.containsKey(((Type) args[i]).getInternalName());
+					hasProxied |= args[i] instanceof Type type && type.getSort() == Type.OBJECT && proxied.containsKey(type.getInternalName());
 					Handle handle = args[i] instanceof Handle ? (Handle) args[i] : null;
 					String check = handle != null && handle.getOwner().equals("java/lang/Class") ? CLASS_CHECKS.get(handle.getName() + handle.getDesc()) : null;
 					if (check == null) continue;
@@ -252,14 +254,17 @@ public final class GameRewriter {
 			String owner = reader.readClass(item, buffer);
 			if (virtualOverrides.containsKey(name + desc) && owner.equals(reader.getSuperName())) return true;
 			if (proxied.isEmpty()) continue;
-			if (isReflectiveCall(owner, name) || owner.equals("java/lang/Class") && CLASS_CHECKS.containsKey(name + desc) || owner.equals("java/lang/runtime/SwitchBootstraps") && name.equals("typeSwitch")) return true;
+			if (isReflectiveCall(owner, name)) return true;
+			if (owner.equals("java/lang/Class") && CLASS_CHECKS.containsKey(name + desc)) return true;
+			if (owner.equals("java/lang/runtime/SwitchBootstraps") && name.equals("typeSwitch")) return true;
 		}
 		return false;
 	}
 
 	public static Object constant(AbstractInsnNode insn) {
-		if (insn instanceof LdcInsnNode) return ((LdcInsnNode) insn).cst;
-		return insn.getOpcode() == Opcodes.BIPUSH || insn.getOpcode() == Opcodes.SIPUSH ? (Object) ((IntInsnNode) insn).operand : null;
+		if (insn instanceof LdcInsnNode ldc) return ldc.cst;
+		boolean isNumber = insn.getOpcode() == Opcodes.BIPUSH || insn.getOpcode() == Opcodes.SIPUSH;
+		return isNumber && insn instanceof IntInsnNode number ? number.operand : null;
 	}
 
 	/** Classes that have to go through {@link #rewrite}. */

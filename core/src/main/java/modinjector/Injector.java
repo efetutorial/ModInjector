@@ -1,7 +1,6 @@
 package modinjector;
 
 import java.lang.ref.SoftReference;
-import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.net.URL;
@@ -22,8 +21,6 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import net.fabricmc.loader.impl.FabricLoaderImpl;
 import net.fabricmc.loader.impl.discovery.ModCandidateImpl;
 import org.objectweb.asm.ClassReader;
-import org.objectweb.asm.ClassWriter;
-import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.ClassNode;
 
@@ -33,14 +30,10 @@ import static modinjector.AddedFields.addedDefaults;
 import static modinjector.AddedFields.cleanFields;
 import static modinjector.AddedFields.initializers;
 import static modinjector.BridgeInstaller.createBridge;
-import static modinjector.ClassTools.classWriterConstructor;
 import static modinjector.ClassTools.depth;
-import static modinjector.ClassTools.findClass;
-import static modinjector.ClassTools.generateFixedWriter;
 import static modinjector.ClassTools.loadClasses;
 import static modinjector.ClassTools.readClass;
 import static modinjector.ClassTools.supertypes;
-import static modinjector.CodeRedirector.dynamicCall;
 import static modinjector.CodeRedirector.patchModClass;
 import static modinjector.FinalFields.constants;
 import static modinjector.FinalFields.openWrittenFields;
@@ -48,10 +41,9 @@ import static modinjector.FinalFields.written;
 import static modinjector.GameRewriter.watchChangedClasses;
 import static modinjector.KeyMappings.redirectKeys;
 import static modinjector.Linker.addedMethods;
-import static modinjector.MethodOverrides.OVERRIDE;
 import static modinjector.MethodOverrides.forcedOverrides;
 import static modinjector.MethodOverrides.originals;
-import static modinjector.MethodOverrides.override;
+import static modinjector.MethodOverrides.applyForcedOverrides;
 import static modinjector.MethodOverrides.overrides;
 import static modinjector.MethodOverrides.virtualOverrides;
 import static modinjector.MixinApplier.appliedInitializers;
@@ -63,9 +55,7 @@ import static modinjector.ModReader.checkDependencies;
 import static modinjector.ModReader.readMod;
 import static modinjector.ModReader.sortClasses;
 import static modinjector.ModRegistry.register;
-import static modinjector.ModResources.generateMemoryURLConnection;
 import static modinjector.ModResources.modResources;
-import static modinjector.ModResources.urlMemoryConnectionConstructor;
 import static modinjector.Natives.deoptimizeReaders;
 import static modinjector.Natives.trustedLookup;
 import static modinjector.Redefinitions.applyRedefinitions;
@@ -135,23 +125,6 @@ public final class Injector {
 		if (!classLoader.getClass().getName().endsWith("KnotClassLoader")) throw new IllegalStateException("Loaded by " + classLoader + ", not by KnotClassLoader");
 		trusted = trustedLookup();
 
-		// Needed because with COMPUTE_FRAMES ClassWriter looks for remapped classes
-		// in its own class loader (the one that loaded it), and they are not there
-		loadClasses(new byte[][] {generateFixedWriter()}, clazz -> {
-			try {
-				//noinspection unchecked
-				classWriterConstructor = (Constructor<ClassWriter>) clazz.getDeclaredConstructor(int.class, ClassLoader.class);
-			} catch (NoSuchMethodException e) {
-				throw new RuntimeException(e);
-			}
-		});
-		loadClasses(new byte[][] {generateMemoryURLConnection()}, clazz -> {
-			try {
-				urlMemoryConnectionConstructor = clazz.getDeclaredConstructor(URL.class, byte[].class);
-			} catch (NoSuchMethodException e) {
-				throw new RuntimeException(e);
-			}
-		});
 		Method addUrlFwd = classLoader.getClass().getMethod("addUrlFwd", URL.class);
 		addUrlFwd.setAccessible(true);
 		addUrlFwd.invoke(classLoader, new URL("memory", "", -1, "/", new ModResources()));
@@ -162,32 +135,48 @@ public final class Injector {
 		cleaner.start();
 	}
 
-	/** Restores everything, so that a broken mod does not affect the next ones. */
+	/** The returned action restores everything, so that a broken mod does not affect the next ones. */
 	public static Runnable snapshot() throws Exception {
 		List<Runnable> actions = new ArrayList<>();
-		Field modMap = FabricLoaderImpl.class.getDeclaredField("modMap"), modList = FabricLoaderImpl.class.getDeclaredField("mods");
-		modMap.setAccessible(true);
-		modList.setAccessible(true);
-		for (Map<?, ?> map : Arrays.asList((Map<?, ?>) modMap.get(FabricLoaderImpl.INSTANCE), mixinsMap, modResources, modClasses, erased, accessors, handlers, addedDefaults, initializers, members, exposed, memberHolders, virtualOverrides, proxied, originals, renamed, appliedInitializers)) {
-			@SuppressWarnings("unchecked")
-			Map<Object, Object> current = (Map<Object, Object>) map;
-			Map<Object, Object> copy = new HashMap<>(current);
-			copy.replaceAll((key, value) -> value instanceof CopyOnWriteArrayList ? new CopyOnWriteArrayList<>((List<?>) value) : value);
-			actions.add(() -> {
-				current.keySet().retainAll(copy.keySet());
-				current.putAll(copy);
-			});
-		}
-		for (Collection<?> collection : Arrays.asList(targets, overrides, written, forcedOverrides, holderHistory, mixinConfigs(), (List<?>) modList.get(FabricLoaderImpl.INSTANCE))) {
-			@SuppressWarnings("unchecked")
-			Collection<Object> current = (Collection<Object>) collection;
-			List<Object> copy = new ArrayList<>(current);
-			actions.add(() -> {
-				current.clear();
-				current.addAll(copy);
-			});
-		}
+		List<Map<?, ?>> maps = Arrays.asList(
+				mixinsMap, modResources, modClasses, erased, accessors, handlers, proxied, renamed,
+				addedDefaults, initializers, appliedInitializers,
+				members, exposed, memberHolders,
+				virtualOverrides, originals,
+				(Map<?, ?>) loaderField("modMap")
+		);
+		List<Collection<?>> collections = Arrays.asList(
+				targets, overrides, written, forcedOverrides, holderHistory,
+				mixinConfigs(),
+				(List<?>) loaderField("mods")
+		);
+		for (Map<?, ?> map : maps) actions.add(snapshot(map));
+		for (Collection<?> collection : collections) actions.add(snapshot(collection));
 		return () -> actions.forEach(Runnable::run);
+	}
+
+	private static Object loaderField(String name) throws ReflectiveOperationException {
+		Field field = FabricLoaderImpl.class.getDeclaredField(name);
+		field.setAccessible(true);
+		return field.get(FabricLoaderImpl.INSTANCE);
+	}
+
+	@SuppressWarnings("unchecked")
+	private static <K, V> Runnable snapshot(Map<K, V> map) {
+		Map<K, V> copy = new HashMap<>(map);
+		copy.replaceAll((key, value) -> value instanceof CopyOnWriteArrayList<?> list ? (V) new CopyOnWriteArrayList<>(list) : value);
+		return () -> {
+			map.keySet().retainAll(copy.keySet());
+			map.putAll(copy);
+		};
+	}
+
+	private static <T> Runnable snapshot(Collection<T> collection) {
+		List<T> copy = new ArrayList<>(collection);
+		return () -> {
+			collection.clear();
+			collection.addAll(copy);
+		};
 	}
 
 	/** Prepares new versions of game classes, {@link Redefinitions#applyRedefinitions} enables them. */
@@ -220,12 +209,7 @@ public final class Injector {
 		for (Class<?> target : changed) originals.keySet().removeIf(method -> method.startsWith(Type.getInternalName(target) + "."));
 		addedMethods.values().forEach(Map::clear);
 		initMixins(delegate.get(classLoader), configs, changed);
-		for (String[] o : forcedOverrides) {
-			if (o[4] != null && !changed.contains(findClass(o[0]))) continue;
-			o[4] = "applied";
-			String child = renamed.getOrDefault(o[3], o[3]);
-			override(findClass(o[0]), o[1], o[2], child, dynamicCall("(L" + o[0] + ";" + o[2].substring(1), Opcodes.INVOKEVIRTUAL, child, o[1] + OVERRIDE, o[2], child));
-		}
+		applyForcedOverrides(changed);
 		createBridge();
 		openWrittenFields();
 		if (!proxied.isEmpty() || !virtualOverrides.isEmpty() || !constants.isEmpty()) watchChangedClasses();

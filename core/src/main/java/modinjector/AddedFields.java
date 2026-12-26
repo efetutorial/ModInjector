@@ -151,8 +151,10 @@ public final class AddedFields {
 	public static Object template(String key, Class<?> type) {
 		return cells.computeIfAbsent(key, k -> {
 			Object cell = Array.newInstance(type.isPrimitive() ? type : Object.class, 1), value = addedDefaults.get(k);
-			try {
-				if (value != null) MethodHandles.explicitCastArguments(MethodHandles.arrayElementSetter(cell.getClass()), MethodType.methodType(void.class, cell.getClass(), int.class, Object.class)).invokeWithArguments(cell, 0, value);
+			if (value == null) return cell;
+			MethodHandle setter = MethodHandles.arrayElementSetter(cell.getClass());
+			try { // the class file stores boolean, byte, char and short as Integer
+				MethodHandles.explicitCastArguments(setter, MethodType.methodType(void.class, cell.getClass(), int.class, Object.class)).invokeWithArguments(cell, 0, value);
 			} catch (Throwable e) {
 				throw ClassTools.<RuntimeException>sneaky(e);
 			}
@@ -301,7 +303,8 @@ public final class AddedFields {
 			if (self == null) {
 				state[1] = Math.min(state[1] * 2, MAX_INTERVAL);
 			} else if (state[2] == 0 && record[VALUES] != null) {
-				Reference<?> probe = (Reference<?>) trusted.findConstructor(Class.forName("java.lang.ref.FinalReference"), MethodType.methodType(void.class, Object.class, ReferenceQueue.class)).invoke((Object) values, queue);
+				MethodType constructor = MethodType.methodType(void.class, Object.class, ReferenceQueue.class);
+				Reference<?> probe = (Reference<?>) trusted.findConstructor(Class.forName("java.lang.ref.FinalReference"), constructor).invoke((Object) values, queue);
 				references.put(probe, record);
 				record[PROBE] = probe;
 				record[ALIVE] = new WeakReference<>(self);
