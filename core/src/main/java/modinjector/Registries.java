@@ -72,7 +72,9 @@ public final class Registries {
 	/** Such values create their holder in the constructor. */
 	private static boolean isIntrusive(Object registry) throws ReflectiveOperationException {
 		for (Object value : (Iterable<?>) registry) {
-			for (Class<?> c = value.getClass(); c != null; c = c.getSuperclass()) for (Method m : c.getDeclaredMethods()) if (m.getName().equals("builtInRegistryHolder")) return true;
+			for (Class<?> c = value.getClass(); c != null; c = c.getSuperclass()) {
+				for (Method m : c.getDeclaredMethods()) if (m.getName().equals("builtInRegistryHolder")) return true;
+			}
 			return false;
 		}
 		return false;
@@ -93,13 +95,15 @@ public final class Registries {
 			if ((int) invoke(registry, "size") != size) {
 				changed.add(registry);
 				freeze(registry, size);
-			} else for (Map.Entry<String, Object> entry : originals.get(registry).entrySet()) setField(field(registry.getClass(), entry.getKey()), registry, entry.getValue());
+			} else {
+				restore(registry);
+			}
 			field(registry.getClass(), "unregisteredIntrusiveHolders").set(registry, null);
 			field(registry.getClass(), "frozen").set(registry, true);
 		}
 		for (Object ids : stateIds) {
 			LayeredIds<?> layers = (LayeredIds<?>) get(ids, "tToId");
-			if (layers.added.isEmpty()) for (Map.Entry<String, Object> entry : originals.get(ids).entrySet()) setField(field(ids.getClass(), entry.getKey()), ids, entry.getValue());
+			if (layers.added.isEmpty()) restore(ids);
 			else setField(field(ids.getClass(), "tToId"), ids, merge(layers));
 		}
 		for (Object registry : (Iterable<?>) root) {
@@ -109,23 +113,34 @@ public final class Registries {
 
 		bindComponents();
 		if (Game.client() != null) field(findClass("net/minecraft/world/item/CreativeModeTabs"), "CACHED_PARAMETERS").set(null, null);
-		for (Object registry : changed) System.out.println("[Injector] Added " + ((int) invoke(registry, "size") - sizes.get(registry)) + " entries to " + invoke(invoke(registry, "key"), "identifier"));
+		for (Object registry : changed) {
+			int count = (int) invoke(registry, "size") - sizes.get(registry);
+			System.out.println("[Injector] Added " + count + " entries to " + invoke(invoke(registry, "key"), "identifier"));
+		}
 		return true;
 	}
 
 	private void restore() throws ReflectiveOperationException {
-		for (Map.Entry<Object, Map<String, Object>> owner : originals.entrySet()) {
-			for (Map.Entry<String, Object> entry : owner.getValue().entrySet()) setField(field(owner.getKey().getClass(), entry.getKey()), owner.getKey(), entry.getValue());
-			if (!sizes.containsKey(owner.getKey())) continue;
-			field(owner.getKey().getClass(), "unregisteredIntrusiveHolders").set(owner.getKey(), null);
-			field(owner.getKey().getClass(), "frozen").set(owner.getKey(), true);
+		for (Object owner : originals.keySet()) {
+			restore(owner);
+			if (!sizes.containsKey(owner)) continue;
+			field(owner.getClass(), "unregisteredIntrusiveHolders").set(owner, null);
+			field(owner.getClass(), "frozen").set(owner, true);
+		}
+	}
+
+	/** Undoes {@link #replace} for all fields of the object. */
+	private void restore(Object owner) throws ReflectiveOperationException {
+		for (Map.Entry<String, Object> entry : originals.get(owner).entrySet()) {
+			setField(field(owner.getClass(), entry.getKey()), owner, entry.getValue());
 		}
 	}
 
 	/** Does the work of MappedRegistry.freeze, which refuses to run twice. */
 	private static void freeze(Object registry, int oldSize) throws ReflectiveOperationException {
 		List<?> holders = (List<?>) get(registry, "byId");
-		for (Map.Entry<?, ?> entry : ((LayeredMap<?, ?>) get(registry, "byValue")).added.entrySet()) invoke(entry.getValue(), "bindValue", entry.getKey());
+		LayeredMap<?, ?> byValue = (LayeredMap<?, ?>) get(registry, "byValue");
+		for (Map.Entry<?, ?> entry : byValue.added.entrySet()) invoke(entry.getValue(), "bindValue", entry.getKey());
 		for (Object holder : new ArrayList<>(holders.subList(oldSize, holders.size()))) invoke(holder, "bindTags", Collections.emptySet());
 		for (String name : MAPS) {
 			LayeredMap<?, ?> layers = (LayeredMap<?, ?>) get(registry, name);
@@ -172,7 +187,9 @@ public final class Registries {
 		@Override
 		public Object remove(Object value) {
 			try {
-				if (findClass("net/minecraft/world/level/block/Block").isInstance(value)) checkStates((Collection<?>) invoke(invoke(value, "getStateDefinition"), "getPossibleStates"));
+				if (findClass("net/minecraft/world/level/block/Block").isInstance(value)) {
+					checkStates((Collection<?>) invoke(invoke(value, "getStateDefinition"), "getPossibleStates"));
+				}
 			} catch (ReflectiveOperationException e) {
 				throw new IllegalStateException(e);
 			}
@@ -185,6 +202,9 @@ public final class Registries {
 		Object client = Game.client();
 		if (Game.server() == null && (client == null || get(client, "level") == null)) return;
 		int size = (int) invoke(stateIds.get(0), "size"), limit = Integer.highestOneBit(size - 1) << 1;
-		if (size + added.size() > limit) throw new IllegalStateException("An open world has space for " + (limit - size) + " more block states, load this mod from the title screen");
+		if (size + added.size() > limit) {
+			throw new IllegalStateException("An open world has space for " + (limit - size)
+				+ " more block states, load this mod from the title screen");
+		}
 	}
 }

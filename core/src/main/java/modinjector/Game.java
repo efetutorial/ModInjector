@@ -18,7 +18,8 @@ import static modinjector.ClassTools.supertypes;
 public final class Game {
 
 	public static Object client() throws ReflectiveOperationException {
-		return FabricLoaderImpl.INSTANCE.getEnvironmentType() == EnvType.CLIENT ? invoke(findClass("net/minecraft/client/Minecraft"), "getInstance") : null;
+		if (FabricLoaderImpl.INSTANCE.getEnvironmentType() != EnvType.CLIENT) return null;
+		return invoke(findClass("net/minecraft/client/Minecraft"), "getInstance");
 	}
 
 	/** The running server, or null: also while it is still starting. */
@@ -48,7 +49,8 @@ public final class Game {
 		boolean isStatic = self instanceof Class;
 		for (Class<?> c : supertypes(isStatic ? (Class<?>) self : self.getClass(), new LinkedHashSet<>())) {
 			for (Method method : c.getDeclaredMethods()) {
-				if (!method.getName().equals(name) || method.isBridge() || Modifier.isStatic(method.getModifiers()) != isStatic || !accepts(method.getParameterTypes(), arguments)) continue;
+				if (!method.getName().equals(name) || method.isBridge()) continue;
+				if (Modifier.isStatic(method.getModifiers()) != isStatic || !accepts(method.getParameterTypes(), arguments)) continue;
 				method.setAccessible(true);
 				try {
 					return method.invoke(isStatic ? null : self, arguments);

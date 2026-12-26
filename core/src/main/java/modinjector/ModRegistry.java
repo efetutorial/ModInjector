@@ -22,8 +22,7 @@ import net.fabricmc.loader.impl.metadata.EntrypointMetadata;
 
 import static modinjector.Assets.addAssets;
 import static modinjector.Assets.call;
-import static modinjector.State.classLoader;
-import static modinjector.State.renamed;
+import static modinjector.Environment.classLoader;
 
 public final class ModRegistry {
 
@@ -34,18 +33,21 @@ public final class ModRegistry {
 	 */
 	public static boolean register(Map<ModCandidateImpl, Map<String, byte[]>> mods) throws Throwable {
 		FabricLoaderImpl loader = FabricLoaderImpl.INSTANCE;
-		Field storageField = FabricLoaderImpl.class.getDeclaredField("entrypointStorage"), adaptersField = FabricLoaderImpl.class.getDeclaredField("adapterMap");
+		Field storageField = FabricLoaderImpl.class.getDeclaredField("entrypointStorage");
+		Field adaptersField = FabricLoaderImpl.class.getDeclaredField("adapterMap");
 		storageField.setAccessible(true);
 		adaptersField.setAccessible(true);
 		EntrypointStorage storage = (EntrypointStorage) storageField.get(loader);
 		@SuppressWarnings("unchecked")
 		Map<String, LanguageAdapter> adapters = (Map<String, LanguageAdapter>) adaptersField.get(loader);
-		Constructor<?> entrypointConstructor = Class.forName("net.fabricmc.loader.impl.metadata.V1ModMetadata$EntrypointMetadataImpl").getDeclaredConstructor(String.class, String.class);
+		Class<?> entrypointClass = Class.forName("net.fabricmc.loader.impl.metadata.V1ModMetadata$EntrypointMetadataImpl");
+		Constructor<?> entrypointConstructor = entrypointClass.getDeclaredConstructor(String.class, String.class);
 		entrypointConstructor.setAccessible(true);
 
 		for (ModCandidateImpl mod : mods.keySet()) {
 			for (Map.Entry<String, String> adapter : mod.getMetadata().getLanguageAdapterDefinitions().entrySet()) {
-				adapters.put(adapter.getKey(), (LanguageAdapter) Class.forName(adapter.getValue(), true, classLoader).getDeclaredConstructor().newInstance());
+				Class<?> adapterClass = Class.forName(adapter.getValue(), true, classLoader);
+				adapters.put(adapter.getKey(), (LanguageAdapter) adapterClass.getDeclaredConstructor().newInstance());
 			}
 		}
 		for (ModCandidateImpl mod : mods.keySet()) {
@@ -53,8 +55,9 @@ public final class ModRegistry {
 			for (String key : mod.getMetadata().getEntrypointKeys()) {
 				for (EntrypointMetadata entrypoint : mod.getMetadata().getEntrypoints(key)) {
 					String[] value = entrypoint.getValue().split("::", 2);
-					value[0] = renamed.getOrDefault(value[0].replace('.', '/'), value[0]).replace('/', '.');
-					storage.add(container, key, (EntrypointMetadata) entrypointConstructor.newInstance(entrypoint.getAdapter(), String.join("::", value)), adapters);
+					value[0] = TypeNames.current(value[0].replace('.', '/')).replace('/', '.');
+					Object renamed = entrypointConstructor.newInstance(entrypoint.getAdapter(), String.join("::", value));
+					storage.add(container, key, (EntrypointMetadata) renamed, adapters);
 				}
 			}
 		}

@@ -1,14 +1,11 @@
 package modinjector;
 
 import java.io.File;
-import java.lang.invoke.MethodHandles;
-import java.lang.invoke.MethodType;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Deque;
@@ -18,10 +15,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.regex.Pattern;
 
-import modinjector.AddedFields.Initializer;
+import modinjector.CodeRedirector.Target;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Handle;
 import org.objectweb.asm.Opcodes;
@@ -47,9 +43,6 @@ import org.objectweb.asm.tree.analysis.Analyzer;
 import org.objectweb.asm.tree.analysis.AnalyzerException;
 import org.objectweb.asm.tree.analysis.BasicInterpreter;
 
-import static modinjector.AddedFields.addedDefaults;
-import static modinjector.AddedFields.initializers;
-import static modinjector.AddedFields.volatileFields;
 import static modinjector.Assets.call;
 import static modinjector.ClassTools.accessibleSuper;
 import static modinjector.ClassTools.findClass;
@@ -67,26 +60,23 @@ import static modinjector.CodeComparison.isSameKind;
 import static modinjector.CodeComparison.normalize;
 import static modinjector.CodeRedirector.redirect;
 import static modinjector.GameRewriter.guardWrappers;
-import static modinjector.Injector.start;
 import static modinjector.MixinConfigs.mixinTargets;
-import static modinjector.ReflectionPatcher.holderHistory;
-import static modinjector.ReflectionPatcher.memberHolders;
-import static modinjector.State.accessors;
-import static modinjector.State.classLoader;
-import static modinjector.State.erased;
-import static modinjector.State.handlers;
-import static modinjector.State.mixinsMap;
-import static modinjector.State.modClasses;
-import static modinjector.State.renamed;
+import static modinjector.Environment.classLoader;
 
 public final class MixinApplier {
 
 	/** targetClass -> static block after mixins were applied last time: its tail has already been executed. */
-	static final Map<String, MethodNode> appliedInitializers = new HashMap<>();
-	// ACCESS
+	private static final Map<String, MethodNode> appliedInitializers = Rollback.map();
+	/** targetClass -> the generated class with moved methods. */
+	private static final Map<String, Class<?>> handlers = Rollback.map();
 
 	private static final String INITIALIZER = "initializer$tail";
 	private static final String FIELDS_INITIALIZER = "initializer$fields$";
+
+	/** The class with methods that mixins added to targetClass, null if there are none. */
+	static Class<?> handlersOf(String target) {
+		return handlers.get(target);
+	}
 
 	/**
 	 * RedefineClasses can't change the schema of a class, so everything added by our mixins
@@ -108,8 +98,7 @@ public final class MixinApplier {
 		Map<String, String> renamed = moveMethods(before, after, external, holder, moved);
 		Set<String> added = moveFields(before, after, holder);
 		if (!holder.fields.isEmpty() || !holder.methods.isEmpty()) loadClasses(new byte[][] {toByteArray(holder, true)}, clazz -> {
-			memberHolders.put(after.name, clazz);
-			holderHistory.addAll(0, Arrays.asList(clazz, findTarget(after.name)));
+			ReflectionPatcher.addHolder(findTarget(after.name), clazz);
 		});
 		restoreSchema(before, after);
 		renameCalls(after, after.name, renamed);
@@ -119,11 +108,11 @@ public final class MixinApplier {
 		for (MethodNode m : before.methods) original.add(m.name + m.desc);
 		copyDefaults(after, external, original);
 		if (!external.methods.isEmpty()) {
-			Map<String, String> types = new HashMap<>(erased);
-			types.putAll(renamed);
-			defineInnerClasses(external, after.name, handlersName, moved, added, types);
-			handlers.put(after.name, defineStatics(external, after.name, moved, added, types));
-			redirect(after, after.name, handlersName, moved, added, Collections.emptySet(), types);
+			Map<String, String> types = TypeNames.replacements();
+			Target target = new Target(after.name, handlersName, moved, added);
+			defineInnerClasses(external, target, types);
+			handlers.put(after.name, defineStatics(external, target, types));
+			redirect(after, target, Collections.emptySet(), types);
 			runInitializers(after.name);
 		}
 
@@ -180,8 +169,7 @@ public final class MixinApplier {
 			if (old.contains(f.name + f.desc)) continue;
 			added.add(f.name + f.desc);
 			holder.fields.add(f);
-			if (f.value != null) addedDefaults.put(after.name + "." + f.name, f.value);
-			if ((f.access & Opcodes.ACC_VOLATILE) != 0) volatileFields.add(after.name + "." + f.name);
+			AddedFields.add(after.name, f);
 		}
 		return added;
 	}
@@ -201,10 +189,7 @@ public final class MixinApplier {
 	private static void runInitializers(String owner) throws ReflectiveOperationException {
 		for (Method m : handlers.get(owner).getMethods()) {
 			if (m.getName().equals(INITIALIZER)) m.invoke(null);
-			if (!m.getName().startsWith(FIELDS_INITIALIZER)) continue;
-			List<Initializer> known = initializers.computeIfAbsent(owner, k -> new CopyOnWriteArrayList<>());
-			if (known.stream().anyMatch(initializer -> initializer.name().equals(m.getName()))) continue;
-			known.add(new Initializer(m.getName(), MethodHandles.lookup().unreflect(m).asType(MethodType.methodType(void.class, Object.class))));
+			if (m.getName().startsWith(FIELDS_INITIALIZER)) AddedFields.addInitializer(owner, m);
 		}
 	}
 
@@ -233,10 +218,10 @@ public final class MixinApplier {
 	}
 
 	/** Mixin puts inner classes of mixins in the package of targetClass, but the mixin code has moved to another one. They become public here. */
-	public static void defineInnerClasses(ClassNode external, String owner, String handlersName, Set<String> moved, Set<String> added, Map<String, String> types) throws Exception {
+	public static void defineInnerClasses(ClassNode external, Target target, Map<String, String> types) throws Exception {
 		Field delegate = classLoader.getClass().getDeclaredField("delegate");
 		delegate.setAccessible(true);
-		Pattern generated = Pattern.compile(Pattern.quote(owner) + "\\$.+\\$[0-9a-f]{32}"); // Mixin ends the names with a UUID, 32 hex digits
+		Pattern generated = Pattern.compile(Pattern.quote(target.name()) + "\\$.+\\$[0-9a-f]{32}"); // Mixin ends the names with a UUID, 32 hex digits
 		Set<String> known = new HashSet<>();
 		Deque<ClassNode> queue = new ArrayDeque<>(Collections.singleton(external));
 		List<byte[]> result = new ArrayList<>();
@@ -247,7 +232,7 @@ public final class MixinApplier {
 					if (!generated.matcher(name).matches() || !known.add(name)) continue;
 					ClassNode inner = readClass(bytesAfterMixins(delegate.get(classLoader), name.replace('/', '.')));
 					queue.add(inner);
-					redirect(inner, owner, handlersName, moved, added, Collections.emptySet(), types);
+					redirect(inner, target, Collections.emptySet(), types);
 					int hidden = Opcodes.ACC_PRIVATE | Opcodes.ACC_PROTECTED;
 					inner.access |= Opcodes.ACC_PUBLIC;
 					for (MethodNode m : inner.methods) if (!m.name.equals("<clinit>")) m.access = m.access & ~hidden | Opcodes.ACC_PUBLIC;
@@ -263,10 +248,11 @@ public final class MixinApplier {
 	}
 
 	/**
-	 * Loads a class with static methods that act on behalf of owner.
-	 * Parents of owner that are inaccessible from outside get into types too.
+	 * Loads a class with static methods that act on behalf of target.
+	 * Parents of target that are inaccessible from outside get into types too.
 	 */
-	public static Class<?> defineStatics(ClassNode external, String owner, Set<String> moved, Set<String> added, Map<String, String> types) throws Exception {
+	public static Class<?> defineStatics(ClassNode external, Target target, Map<String, String> types) throws Exception {
+		String owner = target.name();
 		Set<String> hierarchy = new HashSet<>();
 		hierarchy.add(owner);
 		for (Class<?> c : findClass(owner).getNestMembers()) hierarchy.add(Type.getInternalName(c)); // they share private members
@@ -275,7 +261,7 @@ public final class MixinApplier {
 			if (!isAccessible(c)) types.put(Type.getInternalName(c), accessibleSuper(c));
 		}
 
-		redirect(external, owner, external.name, moved, added, hierarchy, types);
+		redirect(external, target, hierarchy, types);
 		guardWrappers(external);
 		ClassWriter cw = new KnotClassWriter(ClassWriter.COMPUTE_MAXS | ClassWriter.COMPUTE_FRAMES);
 		external.accept(new ClassRemapper(cw, new SimpleRemapper(types)));
@@ -293,8 +279,8 @@ public final class MixinApplier {
 	 * is moved to a separate method, see {@link AddedFields#initialize}.
 	 */
 	public static void extractInitializers(String owner, MethodNode constructor, ClassNode external) {
-		for (String mixinName : mixinsMap.keySet()) {
-			ClassNode mixin = modClasses.get(mixinName);
+		for (String mixinName : ModClasses.mixins()) {
+			ClassNode mixin = ModClasses.get(mixinName);
 			if ((mixin.access & Opcodes.ACC_INTERFACE) != 0 || !mixinTargets(mixin).contains(owner)) continue;
 
 			List<AbstractInsnNode> init = new ArrayList<>();
@@ -322,7 +308,8 @@ public final class MixinApplier {
 			InsnList mark = new InsnList();
 			mark.add(new VarInsnNode(Opcodes.ALOAD, 0));
 			mark.add(new LdcInsnNode(name));
-			mark.add(new MethodInsnNode(Opcodes.INVOKESTATIC, Type.getInternalName(AddedFields.class), "constructed", "(Ljava/lang/Object;Ljava/lang/String;)V", false));
+			mark.add(new MethodInsnNode(Opcodes.INVOKESTATIC, Type.getInternalName(AddedFields.class),
+					"constructed", "(Ljava/lang/Object;Ljava/lang/String;)V", false));
 			constructor.instructions.insertBefore(code(constructor).get(from), mark);
 		}
 	}
@@ -341,10 +328,11 @@ public final class MixinApplier {
 		Set<String> present = new HashSet<>(existing);
 		for (MethodNode m : external.methods) present.add(m.name + m.desc.replace("(L" + target.name + ";", "("));
 
-		for (Map.Entry<String, List<String>> entry : accessors.entrySet()) {
-			if (mixinsMap.containsKey(entry.getKey()) || !entry.getValue().contains(target.name)) continue;
-			for (MethodNode m : modClasses.get(entry.getKey()).methods) {
-				if ((m.access & (Opcodes.ACC_ABSTRACT | Opcodes.ACC_STATIC)) == 0 && present.add(m.name + m.desc)) external.methods.add(toStatic(target.name, m));
+		for (String itf : AddedInterfaces.accessorsOf(target.name)) {
+			for (MethodNode m : ModClasses.get(itf).methods) {
+				if ((m.access & (Opcodes.ACC_ABSTRACT | Opcodes.ACC_STATIC)) == 0 && present.add(m.name + m.desc)) {
+					external.methods.add(toStatic(target.name, m));
+				}
 			}
 		}
 	}
@@ -365,7 +353,7 @@ public final class MixinApplier {
 		if (method.visibleAnnotations == null) return false;
 		for (AnnotationNode annotation : method.visibleAnnotations) {
 			if (annotation.desc.equals("Lorg/spongepowered/asm/mixin/transformer/meta/MixinMerged;")
-					&& mixinsMap.containsKey(((String) annotation.values.get(1)).replace('.', '/'))) return true;
+					&& ModClasses.isMixin(((String) annotation.values.get(1)).replace('.', '/'))) return true;
 		}
 		return false;
 	}
@@ -395,7 +383,8 @@ public final class MixinApplier {
 
 	/** A method with the signature of original that only calls the static owner.name + desc. */
 	public static MethodNode delegate(MethodNode original, String owner, String desc) {
-		MethodNode stub = new MethodNode(original.access, original.name, original.desc, original.signature, original.exceptions.toArray(new String[0]));
+		MethodNode stub = new MethodNode(original.access, original.name,
+				original.desc, original.signature, original.exceptions.toArray(new String[0]));
 		stub.visibleAnnotations = original.visibleAnnotations;
 		loadArguments(stub, desc);
 		stub.visitMethodInsn(Opcodes.INVOKESTATIC, owner, original.name, desc, false);

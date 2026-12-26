@@ -14,13 +14,13 @@ import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.ClassNode;
 
-import static modinjector.State.classLoader;
-import static modinjector.State.modClasses;
-import static modinjector.State.trusted;
+import static modinjector.Environment.classLoader;
+import static modinjector.Environment.trusted;
 
 public final class ClassTools {
 
-	static boolean printDebugClasses = false;
+	/** Turn on to get generated classes as files in the folder of the game. */
+	static final boolean printDebugClasses = false;
 	/** The major version of a class file, the upper half of ClassNode.version is the minor one. */
 	private static final int MAJOR_VERSION_MASK = 0xFFFF;
 
@@ -65,7 +65,8 @@ public final class ClassTools {
 	public static byte[] bytesAfterMixins(Object knotClassDelegate, String className) throws ReflectiveOperationException {
 		Method getBytes = knotClassDelegate.getClass().getDeclaredMethod("getPostMixinClassByteArray", String.class, boolean.class);
 		getBytes.setAccessible(true);
-		return (byte[]) getBytes.invoke(knotClassDelegate, className, false); // true is only used for a Log4j class, see MinecraftGameProvider.setupLogHandler
+		// true is only used for a Log4j class, see MinecraftGameProvider.setupLogHandler
+		return (byte[]) getBytes.invoke(knotClassDelegate, className, false);
 	}
 
 	public static Class<?> findTarget(String internalName) {
@@ -79,7 +80,8 @@ public final class ClassTools {
 	/** Unlike getDeclaredMethods, does not show the methods added by mods, see {@link ReflectionPatcher#expose}. */
 	public static Method[] declaredMethods(Class<?> clazz) {
 		try {
-			return (Method[]) trusted.findVirtual(Class.class, "getDeclaredMethods0", MethodType.methodType(Method[].class, boolean.class)).invoke(clazz, false);
+			MethodType type = MethodType.methodType(Method[].class, boolean.class);
+			return (Method[]) trusted.findVirtual(Class.class, "getDeclaredMethods0", type).invoke(clazz, false);
 		} catch (Throwable e) {
 			throw ClassTools.<RuntimeException>sneaky(e);
 		}
@@ -99,7 +101,7 @@ public final class ClassTools {
 	}
 
 	public static int depth(String name) {
-		ClassNode node = modClasses.get(name);
+		ClassNode node = ModClasses.get(name);
 		if (node == null) return 0;
 		return 1 + Math.max(depth(node.superName), node.interfaces.stream().mapToInt(ClassTools::depth).max().orElse(0));
 	}

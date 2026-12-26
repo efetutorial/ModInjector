@@ -27,22 +27,44 @@ import static modinjector.Natives.openField;
 import static modinjector.Natives.setField;
 import static modinjector.Natives.watchField;
 import static modinjector.Redefinitions.classBytes;
-import static modinjector.Redefinitions.pending;
 import static modinjector.ReflectionPatcher.expose;
-import static modinjector.ReflectionPatcher.exposed;
-import static modinjector.State.classLoader;
-import static modinjector.State.modClasses;
-import static modinjector.State.targets;
-import static modinjector.State.trusted;
+import static modinjector.ReflectionPatcher.exposeOpenedFields;
+import static modinjector.Environment.classLoader;
+import static modinjector.Environment.trusted;
 
 public final class FinalFields {
 
-	/** Outer class -> (value -> {owner, name, desc}) of constants inlined by javac. */
-	static final Map<String, Map<Object, String[]>> constants = new ConcurrentHashMap<>();
-	/** Fields that are not final anymore: owner -> names. */
-	static final Map<String, Set<String>> openedFields = new ConcurrentHashMap<>();
+	/** Outer class -> (value -> its field) of constants inlined by javac. */
+	private static final Map<String, Map<Object, Constant>> constants = new ConcurrentHashMap<>();
+	/** Fields that are not final anymore, even if the mod fails to load: owner -> names. */
+	private static final Map<String, Set<String>> openedFields = new ConcurrentHashMap<>();
 	/** Fields of other classes that the mod writes to: {owner, name}. */
-	static final Set<List<String>> written = ConcurrentHashMap.newKeySet();
+	private static final Set<List<String>> written = Rollback.set();
+
+	record Constant(String owner, String name, String desc) {}
+
+	/** Constants whose values may be found in the code of the class. */
+	static Map<Object, Constant> constantsFor(String className) {
+		return constants.getOrDefault(outerClass(className), Collections.emptyMap());
+	}
+
+	/** Outer classes with constants. */
+	static Set<String> constantOwners() {
+		return Collections.unmodifiableSet(constants.keySet());
+	}
+
+	/** Names of fields of the class that are not final anymore. */
+	static Set<String> openedFields(String className) {
+		return openedFields.getOrDefault(className, Collections.emptySet());
+	}
+
+	static void addWritten(String owner, String name) {
+		written.add(List.of(owner, name));
+	}
+
+	private static String outerClass(String className) {
+		return className.split("\\$")[0];
+	}
 
 	public static Field findField(Class<?> owner, String name) {
 		for (Class<?> c : supertypes(owner, new LinkedHashSet<>())) for (Field f : c.getDeclaredFields()) if (f.getName().equals(name)) return f;
@@ -60,9 +82,11 @@ public final class FinalFields {
 		// this JVM does not allow removing final: write through JNI and drop the code that remembers the old value after each write
 		boolean isStatic = Modifier.isStatic(field.getModifiers());
 		Class.forName(field.getDeclaringClass().getName(), true, classLoader); // otherwise <clinit> will overwrite the value
-		MethodHandle handle = MethodHandles.lookup().findStatic(FinalFields.class, "setFinal", MethodType.methodType(void.class, Field.class, Object.class, Object.class)).bindTo(field);
+		MethodType setterType = MethodType.methodType(void.class, Field.class, Object.class, Object.class);
+		MethodHandle handle = MethodHandles.lookup().findStatic(FinalFields.class, "setFinal", setterType).bindTo(field);
 		if (isStatic) handle = MethodHandles.insertArguments(handle, 0, (Object) null);
-		return handle.asType(isStatic ? MethodType.methodType(void.class, field.getType()) : MethodType.methodType(void.class, owner, field.getType()));
+		MethodType type = MethodType.methodType(void.class, field.getType());
+		return handle.asType(isStatic ? type : type.insertParameterTypes(0, owner));
 	}
 
 	/** The JIT treats these fields as constants, and neither reflection nor MethodHandle can write to them. */
@@ -74,20 +98,20 @@ public final class FinalFields {
 	public static void openWrittenFields() throws ClassNotFoundException {
 		List<Field> fields = new ArrayList<>();
 		for (List<String> entry : written) {
-			Field field = modClasses.containsKey(entry.get(0)) ? null : findField(findClass(entry.get(0)), entry.get(1));
+			Field field = ModClasses.contains(entry.get(0)) ? null : findField(findClass(entry.get(0)), entry.get(1));
 			if (field != null && isConstant(field)) fields.add(field);
 		}
 		openFields(fields);
 	}
 
 	public static boolean openFields(List<Field> fields) {
-		synchronized (State.class) {
+		synchronized (Environment.class) {
 			List<String> added = new ArrayList<>();
 			boolean done = true;
 			for (Field field : fields) {
 				Class<?> clazz = field.getDeclaringClass();
 				String owner = Type.getInternalName(clazz), name = field.getName(), desc = Type.getDescriptor(field.getType());
-				if (openedFields.getOrDefault(owner, Collections.emptySet()).contains(name)) continue;
+				if (openedFields(owner).contains(name)) continue;
 				replaceInlined(field);
 				if (openField(clazz, name, desc)) {
 					openedFields.computeIfAbsent(owner, k -> ConcurrentHashMap.newKeySet()).add(name);
@@ -98,10 +122,10 @@ public final class FinalFields {
 					done = false;
 				}
 			}
-			if (pending == null && !constants.isEmpty()) watchChangedClasses();
+			if (!Redefinitions.isCollecting() && !constants.isEmpty()) watchChangedClasses();
 			if (added.isEmpty()) return done;
 			deoptimizeReaders(added.toArray(new String[0]));
-			for (Class<?> target : targets) if (exposed.containsKey(target)) expose(target);
+			exposeOpenedFields();
 			return done;
 		}
 	}
@@ -109,7 +133,8 @@ public final class FinalFields {
 	/** Reflection remembers how the field looked before, but the JVM already returns it without final. */
 	public static Field freshField(Field field) {
 		try {
-			Field[] fields = (Field[]) trusted.findVirtual(Class.class, "getDeclaredFields0", MethodType.methodType(Field[].class, boolean.class)).invoke(field.getDeclaringClass(), false);
+			MethodHandle getFields = trusted.findVirtual(Class.class, "getDeclaredFields0", MethodType.methodType(Field[].class, boolean.class));
+			Field[] fields = (Field[]) getFields.invoke(field.getDeclaringClass(), false);
 			for (Field f : fields) if (f.getName().equals(field.getName()) && f.getType() == field.getType()) return f;
 			throw new NoSuchFieldException(field.toString());
 		} catch (Throwable e) {
@@ -121,7 +146,7 @@ public final class FinalFields {
 		if (Objects.equals(field.get(self), value) && (field.getType().isPrimitive() || field.get(self) == value)) return;
 		setField(field, self, value);
 		deoptimizeReaders(new String[] {Type.getInternalName(field.getDeclaringClass()), field.getName()});
-		for (Class<?> target : targets) expose(target);
+		for (Class<?> target : MixinConfigs.targets()) expose(target);
 	}
 
 	/** Numbers up to this one are in almost any code, so finding one says nothing about the field. The limit is a guess. */
@@ -132,19 +157,21 @@ public final class FinalFields {
 	 * so only equal values inside the same outer class are replaced with reading the field.
 	 */
 	public static void replaceInlined(Field field) {
-		String owner = Type.getInternalName(field.getDeclaringClass()), outer = owner.split("\\$")[0];
+		String owner = Type.getInternalName(field.getDeclaringClass()), outer = outerClass(owner);
 		Object value = null;
 		boolean ambiguous = false;
 		List<FieldNode> fields = readClass(classBytes(field.getDeclaringClass())).fields;
 		for (FieldNode f : fields) if (f.name.equals(field.getName())) value = f.value;
 		if (value == null) return;
 		for (FieldNode f : fields) ambiguous |= value.equals(f.value) && !f.name.equals(field.getName());
-		if (constants.containsKey(outer) && constants.get(outer).containsKey(value)) return;
+		if (constantsFor(owner).containsKey(value)) return;
 
 		ambiguous |= value instanceof Number number && Math.abs(number.doubleValue()) <= MAX_COMMON_NUMBER;
 		String result = ambiguous ? "its value is too common to replace" : "only " + outer + " will see the new value";
-		System.out.println("[Injector] " + owner + "." + field.getName() + " is inlined by javac, " + result + ". Use @ModifyConstant for other places");
+		System.out.println("[Injector] " + owner + "." + field.getName() + " is inlined by javac, " + result
+				+ ". Use @ModifyConstant for other places");
 		if (ambiguous) return;
-		constants.computeIfAbsent(outer, k -> new ConcurrentHashMap<>()).put(value, new String[] {owner, field.getName(), Type.getDescriptor(field.getType())});
+		Constant constant = new Constant(owner, field.getName(), Type.getDescriptor(field.getType()));
+		constants.computeIfAbsent(outer, k -> new ConcurrentHashMap<>()).put(value, constant);
 	}
 }

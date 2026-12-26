@@ -12,11 +12,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.FieldNode;
 import org.objectweb.asm.tree.MethodNode;
 
 import static modinjector.ClassTools.loadClasses;
@@ -27,23 +29,39 @@ import static modinjector.FieldStorage.values;
 public final class AddedFields {
 
 	/** A method that sets initial values of new fields: (Object self)void. */
-	public record Initializer(String name, MethodHandle handle) {}
+	private record Initializer(String name, MethodHandle handle) {}
 
 	/** Fields added by mixins: owner.name -> default value. The values themselves are in {@link FieldStorage}. */
-	static final Map<String, Object> addedDefaults = new ConcurrentHashMap<>();
+	private static final Map<String, Object> addedDefaults = Rollback.map();
 	/** targetClass -> initializers of new fields. */
-	static final Map<String, List<Initializer>> initializers = new ConcurrentHashMap<>();
-	/** Initial value of the cell of a new field, see {@link #getCell}. */
-	private static final Map<String, Object> cells = new ConcurrentHashMap<>();
-	static final Set<String> volatileFields = ConcurrentHashMap.newKeySet();
+	private static final Map<String, List<Initializer>> initializers = Rollback.map();
+	/** Arrays with the initial value of a new field, {@link #getCell} copies them. */
+	private static final Map<String, Object> templates = Rollback.map();
+	private static final Set<String> volatileFields = Rollback.set();
+	/** Integer, Long or Reference -> the generated class for {@link #addedUpdater}. */
 	private static final Map<String, Class<?>> updaters = new ConcurrentHashMap<>();
+
+	static void add(String owner, FieldNode field) {
+		String key = owner + "." + field.name;
+		if (field.value != null) addedDefaults.put(key, field.value);
+		if ((field.access & Opcodes.ACC_VOLATILE) != 0) volatileFields.add(key);
+	}
+
+	/** Remembers how to set initial values of new fields in the objects that already exist. */
+	static void addInitializer(String owner, Method method) throws IllegalAccessException {
+		List<Initializer> known = initializers.computeIfAbsent(owner, k -> new CopyOnWriteArrayList<>());
+		if (known.stream().anyMatch(initializer -> initializer.name().equals(method.getName()))) return;
+		MethodHandle handle = MethodHandles.lookup().unreflect(method).asType(MethodType.methodType(void.class, Object.class));
+		known.add(new Initializer(method.getName(), handle));
+	}
 
 	public static MethodHandle linkAddedField(MethodType type, int opcode, Class<?> owner, String key) throws ReflectiveOperationException {
 		boolean isGet = opcode == Opcodes.GETFIELD || opcode == Opcodes.GETSTATIC, isVolatile = volatileFields.contains(key);
 		Object template = template(key, isGet ? type.returnType() : type.lastParameterType());
 		VarHandle.AccessMode get = isVolatile ? VarHandle.AccessMode.GET_VOLATILE : VarHandle.AccessMode.GET;
 		VarHandle.AccessMode set = isVolatile ? VarHandle.AccessMode.SET_VOLATILE : VarHandle.AccessMode.SET;
-		MethodHandle handle = MethodHandles.insertArguments(MethodHandles.arrayElementVarHandle(template.getClass()).toMethodHandle(isGet ? get : set), 1, 0);
+		MethodHandle element = MethodHandles.arrayElementVarHandle(template.getClass()).toMethodHandle(isGet ? get : set);
+		MethodHandle handle = MethodHandles.insertArguments(element, 1, 0);
 		boolean isStatic = opcode == Opcodes.GETSTATIC || opcode == Opcodes.PUTSTATIC;
 		handle = isStatic ? handle.bindTo(getCell(key, template, owner)) : MethodHandles.filterArguments(handle, 0, cellOf(owner, key, template));
 		return MethodHandles.explicitCastArguments(handle, type);
@@ -57,18 +75,25 @@ public final class AddedFields {
 			handle = adapt("insertCoordinates", handle, 0, new Object[] {getCell(key, template, owner), 0});
 		} else {
 			handle = adapt("insertCoordinates", handle, 1, new Object[] {0});
-			handle = adapt("filterCoordinates", handle, 0, new MethodHandle[] {cellOf(owner, key, template).asType(MethodType.methodType(template.getClass(), owner))});
+			MethodHandle cell = cellOf(owner, key, template).asType(MethodType.methodType(template.getClass(), owner));
+			handle = adapt("filterCoordinates", handle, 0, new MethodHandle[] {cell});
 		}
 		if (field.getType().isPrimitive() || field.getType() == Object.class) return handle;
 		MethodHandle identity = MethodHandles.identity(Object.class);
-		return adapt("filterValue", handle, identity.asType(MethodType.methodType(Object.class, field.getType())), identity.asType(MethodType.methodType(field.getType(), Object.class)));
+		return adapt("filterValue", handle,
+				identity.asType(MethodType.methodType(Object.class, field.getType())),
+				identity.asType(MethodType.methodType(field.getType(), Object.class)));
 	}
 
 	/** A subclass of Atomic{kind}FieldUpdater that works through the VarHandle of a new field. */
 	public static Object addedUpdater(String kind, Field field) throws Exception {
 		Class<?> owner = field.getDeclaringClass(), expected = kind.equals("Integer") ? int.class : kind.equals("Long") ? long.class : null;
-		if (expected == null ? field.getType().isPrimitive() : field.getType() != expected) throw new IllegalArgumentException("Must be " + kind.toLowerCase() + " type");
-		if (!Modifier.isVolatile(field.getModifiers()) || Modifier.isStatic(field.getModifiers())) throw new IllegalArgumentException("Must be volatile type");
+		if (expected == null ? field.getType().isPrimitive() : field.getType() != expected) {
+			throw new IllegalArgumentException("Must be " + kind.toLowerCase() + " type");
+		}
+		if (!Modifier.isVolatile(field.getModifiers()) || Modifier.isStatic(field.getModifiers())) {
+			throw new IllegalArgumentException("Must be volatile type");
+		}
 
 		if (!updaters.containsKey(kind)) {
 			ClassNode node = generateUpdater(kind, expected == null ? "Ljava/lang/Object;" : Type.getDescriptor(expected));
@@ -121,12 +146,13 @@ public final class AddedFields {
 	}
 
 	public static Object template(String key, Class<?> type) {
-		return cells.computeIfAbsent(key, k -> {
+		return templates.computeIfAbsent(key, k -> {
 			Object cell = Array.newInstance(type.isPrimitive() ? type : Object.class, 1), value = addedDefaults.get(k);
 			if (value == null) return cell;
 			MethodHandle setter = MethodHandles.arrayElementSetter(cell.getClass());
 			try { // the class file stores boolean, byte, char and short as Integer
-				MethodHandles.explicitCastArguments(setter, MethodType.methodType(void.class, cell.getClass(), int.class, Object.class)).invokeWithArguments(cell, 0, value);
+				MethodHandles.explicitCastArguments(setter, MethodType.methodType(void.class, cell.getClass(), int.class, Object.class))
+						.invokeWithArguments(cell, 0, value);
 			} catch (Throwable e) {
 				throw ClassTools.<RuntimeException>sneaky(e);
 			}
@@ -136,18 +162,20 @@ public final class AddedFields {
 
 	/** (Object self) -> cell of the field. */
 	public static MethodHandle cellOf(Class<?> owner, String key, Object template) throws ReflectiveOperationException {
-		MethodHandle handle = MethodHandles.lookup().findStatic(AddedFields.class, "getCell", MethodType.methodType(Object.class, String.class, Object.class, Object.class));
+		MethodHandle handle = MethodHandles.lookup().findStatic(AddedFields.class, "getCell",
+				MethodType.methodType(Object.class, String.class, Object.class, Object.class));
 		handle = MethodHandles.insertArguments(handle, 0, key, template);
 		String name = Type.getInternalName(owner);
 		if (initializers.containsKey(name)) {
-			MethodHandle initialize = MethodHandles.lookup().findStatic(AddedFields.class, "initialize", MethodType.methodType(void.class, List.class, Object.class));
+			MethodHandle initialize = MethodHandles.lookup().findStatic(AddedFields.class, "initialize",
+					MethodType.methodType(void.class, List.class, Object.class));
 			handle = MethodHandles.foldArguments(handle, MethodHandles.insertArguments(initialize, 0, initializers.get(name)));
 		}
 		return handle.asType(MethodType.methodType(template.getClass(), Object.class));
 	}
 
 	/** Runs initializers of new fields on the first access to an object that was created before the injection. */
-	public static void initialize(List<Initializer> initializers, Object self) {
+	static void initialize(List<Initializer> initializers, Object self) {
 		Map<String, Object> values = values(self);
 		for (Initializer initializer : initializers) {
 			if (values.get(initializer.name) == Boolean.TRUE) continue;

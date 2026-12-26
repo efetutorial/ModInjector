@@ -19,7 +19,9 @@ import static modinjector.Game.invoke;
 public final class ResourceReload {
 
 	/** What the game reads only once. {@link Assets} is enough for everything else. */
-	private static final Pattern PREPARED = Pattern.compile("assets/[^/]+/(sounds\\.json|(atlases|blockstates|equipment|font|items|models|particles|post_effect|shaders|waypoint_style)/.+"
+	private static final Pattern PREPARED = Pattern.compile(
+			"assets/[^/]+/(sounds\\.json|(atlases|blockstates|equipment|font|items|models"
+			+ "|particles|post_effect|shaders|waypoint_style)/.+"
 			+ "|textures/(block|item|gui/sprites|particle|painting|mob_effect|map/decorations|trims)/.+)");
 
 	public static void run(Map<ModCandidateImpl, Map<String, byte[]>> mods, boolean hasNewEntries) throws ReflectiveOperationException {
@@ -58,7 +60,8 @@ public final class ResourceReload {
 		invoke(packs, "reload");
 		List<?> opened = (List<?>) invoke(packs, "openAllSelected");
 		Executor background = (Executor) invoke(invoke(findClass("net/minecraft/util/Util"), "backgroundExecutor"), "forName", "resourceLoad");
-		Object reload = invoke(get(client, "resourceManager"), "createReload", background, client, get(client.getClass(), "RESOURCE_RELOAD_INITIAL_TASK"), opened);
+		Object reload = invoke(get(client, "resourceManager"), "createReload",
+				background, client, get(client.getClass(), "RESOURCE_RELOAD_INITIAL_TASK"), opened);
 		((CompletableFuture<?>) invoke(reload, "done")).whenCompleteAsync((result, e) -> {
 			if (e == null) attempt(() -> invoke(get(client, "levelExtractor"), "allChanged"));
 			report("Models, textures and sounds", e);

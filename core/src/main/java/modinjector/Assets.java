@@ -32,18 +32,22 @@ public final class Assets {
 
 		try {
 			String resources = "net/minecraft/server/packs/", language = "net/minecraft/client/resources/language/";
-			Object game = call(findClass("net/minecraft/client/Minecraft"), null, "getInstance"), manager = call(game.getClass(), game, "getResourceManager");
+			Object game = call(findClass("net/minecraft/client/Minecraft"), null, "getInstance");
+			Object manager = call(game.getClass(), game, "getResourceManager");
 			Class<?> locationClass = findClass(resources + "PackLocationInfo"), sourceClass = findClass(resources + "repository/PackSource");
 
 			List<Object> packs = new ArrayList<>(((Stream<?>) call(manager.getClass(), manager, "listPacks")).collect(Collectors.toList()));
 			for (ModCandidateImpl mod : added) {
-				Object title = findClass("net/minecraft/network/chat/Component").getMethod("literal", String.class).invoke(null, mod.getMetadata().getName());
-				Object location = locationClass.getConstructors()[0].newInstance(mod.getId(), title, sourceClass.getField("BUILT_IN").get(null), Optional.empty());
+				Object title = findClass("net/minecraft/network/chat/Component").getMethod("literal", String.class)
+						.invoke(null, mod.getMetadata().getName());
+				Object source = sourceClass.getField("BUILT_IN").get(null);
+				Object location = locationClass.getConstructors()[0].newInstance(mod.getId(), title, source, Optional.empty());
 				Path root = FabricLoaderImpl.INSTANCE.getModContainer(mod.getId()).get().getRootPaths().get(0);
 				packs.add(findClass(resources + "PathPackResources").getConstructor(locationClass, Path.class).newInstance(location, root));
 			}
-			Class<?> typeClass = findClass(resources + "PackType");
-			Object merged = findClass(resources + "resources/MultiPackResourceManager").getConstructor(typeClass, List.class).newInstance(typeClass.getField("CLIENT_RESOURCES").get(null), packs);
+			Class<?> typeClass = findClass(resources + "PackType"), managerClass = findClass(resources + "resources/MultiPackResourceManager");
+			Object type = typeClass.getField("CLIENT_RESOURCES").get(null);
+			Object merged = managerClass.getConstructor(typeClass, List.class).newInstance(type, packs);
 			Field current = manager.getClass().getDeclaredField("resources");
 			current.setAccessible(true);
 			current.set(manager, merged);
@@ -53,7 +57,8 @@ public final class Assets {
 			String code = (String) call(languages.getClass(), languages, "getSelected");
 			Object old = call(findClass("net/minecraft/locale/Language"), null, "getInstance");
 			List<String> codes = code.equals("en_us") ? Collections.singletonList(code) : Arrays.asList("en_us", code);
-			Object loaded = findClass(language + "ClientLanguage").getMethod("loadFrom", findClass(resources + "resources/ResourceManager"), List.class, boolean.class)
+			Object loaded = findClass(language + "ClientLanguage")
+					.getMethod("loadFrom", findClass(resources + "resources/ResourceManager"), List.class, boolean.class)
 					.invoke(null, manager, codes, call(old.getClass(), old, "isDefaultRightToLeft"));
 			findClass("net/minecraft/locale/Language").getMethod("inject", findClass("net/minecraft/locale/Language")).invoke(null, loaded);
 		} catch (Throwable e) {

@@ -19,7 +19,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
-import static modinjector.State.trusted;
+import static modinjector.Environment.trusted;
 
 /**
  * Values of the fields added by mixins, for every object that has them.
@@ -194,7 +194,8 @@ final class FieldStorage {
 	private static Object findSelf(Reference<Object> key, Map<String, Object> values, Set<Object> seen) throws Throwable {
 		Class<?> unsafeClass = Class.forName("jdk.internal.misc.Unsafe");
 		Object unsafe = trusted.findStatic(unsafeClass, "getUnsafe", MethodType.methodType(unsafeClass)).invoke();
-		MethodHandle getReference = trusted.findVirtual(unsafeClass, "getReference", MethodType.methodType(Object.class, Object.class, long.class)).bindTo(unsafe);
+		MethodType getterType = MethodType.methodType(Object.class, Object.class, long.class);
+		MethodHandle getReference = trusted.findVirtual(unsafeClass, "getReference", getterType).bindTo(unsafe);
 
 		Deque<Object> next = new ArrayDeque<>(values.values());
 		while (!next.isEmpty() && seen.size() < MAX_SEEN && next.size() < MAX_QUEUED) {
@@ -218,7 +219,8 @@ final class FieldStorage {
 
 	/** Objects that can't lead to the searched one or do not keep it alive. */
 	private static boolean isLeaf(Object object) {
-		return object instanceof String || object instanceof Number || object instanceof Boolean || object instanceof Class || object instanceof Reference;
+		return object instanceof String || object instanceof Number || object instanceof Boolean
+				|| object instanceof Class || object instanceof Reference;
 	}
 
 	private static long[] referenceOffsets(Class<?> type, Class<?> unsafeClass, Object unsafe) throws Throwable {

@@ -20,6 +20,7 @@ import static modinjector.Natives.setField;
 public final class KeyMappings {
 
 	private static final String KEYS = "net/fabricmc/fabric/api/client/keymapping/v1/KeyMappingHelper";
+	private static final String IMPLEMENTATION = "net/fabricmc/fabric/impl/client/keymapping/";
 
 	public static void redirectKeys(ClassNode node) {
 		for (MethodNode method : node.methods) {
@@ -28,26 +29,32 @@ public final class KeyMappings {
 				if (Type.getArgumentTypes(call.desc).length == 1) method.instructions.insertBefore(call, new InsnNode(Opcodes.ACONST_NULL));
 				method.maxStack++;
 				method.instructions.insert(call, new TypeInsnNode(Opcodes.CHECKCAST, Type.getReturnType(call.desc).getInternalName()));
-				method.instructions.set(call, new MethodInsnNode(Opcodes.INVOKESTATIC, Type.getInternalName(KeyMappings.class), "registerKey", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", false));
+				String desc = "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;";
+				String self = Type.getInternalName(KeyMappings.class);
+				method.instructions.set(call, new MethodInsnNode(Opcodes.INVOKESTATIC, self, "registerKey", desc, false));
 			}
 		}
 	}
 
 	/** Fabric API accepts keys only before Options is created, so the key is added to the existing Options here. */
 	public static Object registerKey(Object key, Object context) throws Exception {
-		synchronized (State.class) {
-			Class<?> registry = findClass("net/fabricmc/fabric/impl/client/keymapping/KeyMappingRegistryImpl"), keyClass = findClass("net/minecraft/client/KeyMapping");
-			Object game = call(findClass("net/minecraft/client/Minecraft"), null, "getInstance"), options = game.getClass().getField("options").get(game);
+		synchronized (Environment.class) {
+			Class<?> registry = findClass(IMPLEMENTATION + "KeyMappingRegistryImpl"), keyClass = findClass("net/minecraft/client/KeyMapping");
+			Object game = call(findClass("net/minecraft/client/Minecraft"), null, "getInstance");
+			Object options = game.getClass().getField("options").get(game);
 			Field field = registry.getDeclaredField("MODDED_KEY_BINDINGS");
 			field.setAccessible(true);
 			@SuppressWarnings("unchecked")
 			List<Object> known = (List<Object>) field.get(null);
 			String name = (String) call(keyClass, key, "getName");
 			for (Object other : known) {
-				if (call(keyClass, other, "getName").equals(name)) throw new IllegalArgumentException("Attempted to register two key mappings with equal ID: " + name + "!");
+				if (!call(keyClass, other, "getName").equals(name)) continue;
+				throw new IllegalArgumentException("Attempted to register two key mappings with equal ID: " + name + "!");
 			}
 			if (context != null) {
-				for (Method m : findClass("net/fabricmc/fabric/impl/client/keymapping/KeyMappingExtensions").getMethods()) if (m.getName().equals("fabric_setContext")) m.invoke(key, context);
+				for (Method m : findClass(IMPLEMENTATION + "KeyMappingExtensions").getMethods()) {
+					if (m.getName().equals("fabric_setContext")) m.invoke(key, context);
+				}
 			}
 			known.add(key);
 			Field all = options.getClass().getField("keyMappings");

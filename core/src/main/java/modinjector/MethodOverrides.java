@@ -5,16 +5,16 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
+import modinjector.CodeRedirector.Target;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.ClassNode;
@@ -35,30 +35,28 @@ import static modinjector.ClassTools.toByteArray;
 import static modinjector.CodeRedirector.dynamicCall;
 import static modinjector.Linker.findStatic;
 import static modinjector.MixinApplier.defineStatics;
+import static modinjector.MixinApplier.handlersOf;
 import static modinjector.MixinApplier.loadArguments;
 import static modinjector.MixinApplier.toStatic;
 import static modinjector.Natives.patchVirtual;
 import static modinjector.Redefinitions.classBytes;
 import static modinjector.Redefinitions.redefineClass;
-import static modinjector.State.classLoader;
-import static modinjector.State.handlers;
-import static modinjector.State.modClasses;
-import static modinjector.State.renamed;
+import static modinjector.Environment.classLoader;
 
 public final class MethodOverrides {
 
-	/** name + desc of JDK methods overridden by mixins. */
-	static final Map<String, String> virtualOverrides = new ConcurrentHashMap<>();
+	/** name + desc of JDK methods overridden by mixins -> name. */
+	private static final Map<String, String> virtualOverrides = Rollback.map();
 	/** owner.name + desc -> the class with the original body of a method that has got a jump to an override. */
-	static final Map<String, Class<?>> originals = new ConcurrentHashMap<>();
+	private static final Map<String, Class<?>> originals = Rollback.map();
 	/** targetClass.name + desc of inherited methods overridden by mixins. */
-	static final Set<String> overrides = ConcurrentHashMap.newKeySet();
+	private static final Set<String> overrides = Rollback.set();
 	/** Overrides of methods that can't be overridden normally. */
-	static final List<ForcedOverride> forcedOverrides = new ArrayList<>();
+	private static final List<ForcedOverride> forcedOverrides = Rollback.list();
 	private static final String OVERRIDE = "$override";
 
 	/** A class of the mod (child) overrides a method of a game class (owner). */
-	public static final class ForcedOverride {
+	private static final class ForcedOverride {
 
 		final String owner, name, desc, child;
 		boolean isApplied;
@@ -71,9 +69,28 @@ public final class MethodOverrides {
 		}
 	}
 
+	/** The JVM checks super calls of such methods without knowing about the override. */
+	static boolean overridesJdk(String name, String desc) {
+		return virtualOverrides.containsKey(name + desc);
+	}
+
+	static Set<String> overriddenJdkNames() {
+		return new HashSet<>(virtualOverrides.values());
+	}
+
+	static boolean hasForced() {
+		return !forcedOverrides.isEmpty();
+	}
+
+	/** Called before target is rebuilt: its methods lose the jumps. */
+	static void forgetOriginals(Class<?> target) {
+		String prefix = Type.getInternalName(target) + ".";
+		originals.keySet().removeIf(method -> method.startsWith(prefix));
+	}
+
 	/** A new method of a loaded class does not get into the vtable, so the jump to it is placed in the method of the parent. */
 	public static void overrideInherited(Class<?> target) throws Exception {
-		Class<?> handler = handlers.get(Type.getInternalName(target));
+		Class<?> handler = handlersOf(Type.getInternalName(target));
 		if (handler == null) return;
 
 		String owner = Type.getInternalName(target);
@@ -88,7 +105,8 @@ public final class MethodOverrides {
 				String original = Type.getMethodDescriptor(inherited);
 				overrides.add(owner + "." + m.getName() + original);
 				String type = "(L" + Type.getInternalName(parent) + ";" + original.substring(1);
-				override(parent, m.getName(), original, owner, dynamicCall(type, Opcodes.INVOKESTATIC, Type.getInternalName(handler), m.getName(), desc, owner));
+				override(parent, m.getName(), original, owner,
+						dynamicCall(type, Opcodes.INVOKESTATIC, Type.getInternalName(handler), m.getName(), desc, owner));
 				break;
 			}
 		}
@@ -115,12 +133,8 @@ public final class MethodOverrides {
 		for (MethodNode m : node.methods) {
 			if (!m.name.equals(name) || !m.desc.equals(desc) || m.instructions.size() == 0) continue;
 
-			if (!originals.containsKey(owner + "." + name + desc)) {
-				ClassNode external = new ClassNode();
-				external.visit(node.version, Opcodes.ACC_PUBLIC, "modinjector/generated/Original_" + System.currentTimeMillis() + "_" + originals.size(), null, "java/lang/Object", null);
-				external.methods.add(toStatic(owner, m));
-				originals.put(owner + "." + name + desc, defineStatics(external, owner, Collections.emptySet(), Collections.emptySet(), new HashMap<>()));
-			}
+			String key = owner + "." + name + desc;
+			if (!originals.containsKey(key)) originals.put(key, copyOriginal(node, m));
 
 			MethodNode prologue = new MethodNode();
 			LabelNode skip = new LabelNode();
@@ -136,6 +150,16 @@ public final class MethodOverrides {
 			redefineClass(parent, toByteArray(node, true));
 			System.out.println("[Injector] Override " + owner + "." + name + desc + " in " + child);
 		}
+	}
+
+	/** Loads a class where the method is static, to call it when owner itself has got a jump instead. */
+	private static Class<?> copyOriginal(ClassNode owner, MethodNode method) throws Exception {
+		ClassNode external = new ClassNode();
+		String name = "modinjector/generated/Original_" + System.currentTimeMillis() + "_" + originals.size();
+		external.visit(owner.version, Opcodes.ACC_PUBLIC, name, null, "java/lang/Object", null);
+		external.methods.add(toStatic(owner.name, method));
+		Target target = new Target(owner.name, name, Collections.emptySet(), Collections.emptySet());
+		return defineStatics(external, target, new HashMap<>());
 	}
 
 	/**
@@ -171,9 +195,10 @@ public final class MethodOverrides {
 
 		for (Class<?> c : owner.isInterface() ? Collections.<Class<?>>singleton(owner) : supertypes(caller.getSuperclass(), new LinkedHashSet<>())) {
 			String type = Type.getInternalName(c);
-			if (overrides.contains(type + "." + name + desc)) return findStatic(handlers.get(type), name, desc.substring(1), false);
+			if (overrides.contains(type + "." + name + desc)) return findStatic(handlersOf(type), name, desc.substring(1), false);
 			if (declares(c, name + OVERRIDE, method)) return lookup.findSpecial(c, name + OVERRIDE, method, caller);
-			if (originals.containsKey(type + "." + name + desc)) return findStatic(originals.get(type + "." + name + desc), name, desc.substring(1), false);
+			Class<?> copied = originals.get(type + "." + name + desc);
+			if (copied != null) return findStatic(copied, name, desc.substring(1), false);
 			if (declares(c, name, method)) return null;
 		}
 		return null;
@@ -181,7 +206,8 @@ public final class MethodOverrides {
 
 	public static boolean declares(Class<?> clazz, String name, MethodType type) {
 		for (Method m : declaredMethods(clazz)) {
-			if (m.getName().equals(name) && m.getReturnType() == type.returnType() && Arrays.equals(m.getParameterTypes(), type.parameterArray())) return true;
+			if (m.getName().equals(name) && m.getReturnType() == type.returnType()
+					&& Arrays.equals(m.getParameterTypes(), type.parameterArray())) return true;
 		}
 		return false;
 	}
@@ -189,9 +215,9 @@ public final class MethodOverrides {
 	/** A method that normally can't be overridden (final, private): it gets another name in mod classes, {@link #override} adds the jump. */
 	public static void forceOverrides(String owner, String name, String desc) throws ClassNotFoundException {
 		Class<?> ownerClass = findClass(owner);
-		for (ClassNode node : modClasses.values()) {
+		for (ClassNode node : ModClasses.all()) {
 			ClassNode parent = node;
-			while (modClasses.containsKey(parent.superName)) parent = modClasses.get(parent.superName);
+			while (ModClasses.contains(parent.superName)) parent = ModClasses.get(parent.superName);
 			if (!extendsClass(parent.superName, ownerClass)) continue;
 
 			for (MethodNode m : node.methods) {
@@ -208,8 +234,9 @@ public final class MethodOverrides {
 			Class<?> owner = findClass(forced.owner);
 			if (forced.isApplied && !changed.contains(owner)) continue;
 			forced.isApplied = true;
-			String child = renamed.getOrDefault(forced.child, forced.child), type = "(L" + forced.owner + ";" + forced.desc.substring(1);
-			override(owner, forced.name, forced.desc, child, dynamicCall(type, Opcodes.INVOKEVIRTUAL, child, forced.name + OVERRIDE, forced.desc, child));
+			String child = TypeNames.current(forced.child), type = "(L" + forced.owner + ";" + forced.desc.substring(1);
+			override(owner, forced.name, forced.desc, child,
+					dynamicCall(type, Opcodes.INVOKEVIRTUAL, child, forced.name + OVERRIDE, forced.desc, child));
 		}
 	}
 

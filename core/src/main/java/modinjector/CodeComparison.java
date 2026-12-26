@@ -72,8 +72,12 @@ public final class CodeComparison {
 		if (a instanceof TypeInsnNode x && b instanceof TypeInsnNode y) return x.desc.equals(y.desc);
 		if (a instanceof LdcInsnNode x && b instanceof LdcInsnNode y) return Objects.equals(x.cst, y.cst);
 		if (a instanceof IincInsnNode x && b instanceof IincInsnNode y) return x.var == y.var && x.incr == y.incr;
-		if (a instanceof FieldInsnNode x && b instanceof FieldInsnNode y) return x.owner.equals(y.owner) && x.name.equals(y.name) && x.desc.equals(y.desc);
-		if (a instanceof MethodInsnNode x && b instanceof MethodInsnNode y) return x.owner.equals(y.owner) && x.name.equals(y.name) && x.desc.equals(y.desc);
+		if (a instanceof FieldInsnNode x && b instanceof FieldInsnNode y) {
+			return x.owner.equals(y.owner) && x.name.equals(y.name) && x.desc.equals(y.desc);
+		}
+		if (a instanceof MethodInsnNode x && b instanceof MethodInsnNode y) {
+			return x.owner.equals(y.owner) && x.name.equals(y.name) && x.desc.equals(y.desc);
+		}
 		return true;
 	}
 }

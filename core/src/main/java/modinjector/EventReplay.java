@@ -17,16 +17,29 @@ import static modinjector.Game.invoke;
 /** A mod loaded in the middle of the game has missed "game started" and "world joined", so its listeners get them after loading. */
 public final class EventReplay {
 
-	private static final String API = "net/fabricmc/fabric/api/", LIFECYCLE = API + "event/lifecycle/v1/", CLIENT_LIFECYCLE = API + "client/event/lifecycle/v1/";
-	private static final String SERVER_PLAY = API + "networking/v1/ServerPlayConnectionEvents", CLIENT_PLAY = API + "client/networking/v1/ClientPlayConnectionEvents";
-	private static final String COMMANDS = API + "command/v2/CommandRegistrationCallback", CLIENT_COMMANDS = API + "client/command/v2/ClientCommandRegistrationCallback";
+	private static final String API = "net/fabricmc/fabric/api/";
+	private static final String LIFECYCLE = API + "event/lifecycle/v1/";
+	private static final String CLIENT_LIFECYCLE = API + "client/event/lifecycle/v1/";
+	private static final String SERVER_PLAY = API + "networking/v1/ServerPlayConnectionEvents";
+	private static final String CLIENT_PLAY = API + "client/networking/v1/ClientPlayConnectionEvents";
+	private static final String COMMANDS = API + "command/v2/CommandRegistrationCallback";
+	private static final String CLIENT_COMMANDS = API + "client/command/v2/ClientCommandRegistrationCallback";
 	private static final String[] EVENTS = {
-			COMMANDS + ".EVENT", LIFECYCLE + "ServerLifecycleEvents.SERVER_STARTING", LIFECYCLE + "ServerLifecycleEvents.SERVER_STARTED", LIFECYCLE + "ServerLevelEvents.LOAD",
-			LIFECYCLE + "ServerEntityEvents.ENTITY_LOAD", SERVER_PLAY + ".INIT", SERVER_PLAY + ".JOIN"
+			COMMANDS + ".EVENT",
+			LIFECYCLE + "ServerLifecycleEvents.SERVER_STARTING",
+			LIFECYCLE + "ServerLifecycleEvents.SERVER_STARTED",
+			LIFECYCLE + "ServerLevelEvents.LOAD",
+			LIFECYCLE + "ServerEntityEvents.ENTITY_LOAD",
+			SERVER_PLAY + ".INIT",
+			SERVER_PLAY + ".JOIN"
 	};
 	private static final String[] CLIENT_EVENTS = {
-			CLIENT_COMMANDS + ".EVENT", CLIENT_LIFECYCLE + "ClientLifecycleEvents.CLIENT_STARTED", CLIENT_LIFECYCLE + "ClientLevelEvents.AFTER_CLIENT_LEVEL_CHANGE",
-			CLIENT_LIFECYCLE + "ClientEntityEvents.ENTITY_LOAD", CLIENT_PLAY + ".INIT", CLIENT_PLAY + ".JOIN"
+			CLIENT_COMMANDS + ".EVENT",
+			CLIENT_LIFECYCLE + "ClientLifecycleEvents.CLIENT_STARTED",
+			CLIENT_LIFECYCLE + "ClientLevelEvents.AFTER_CLIENT_LEVEL_CHANGE",
+			CLIENT_LIFECYCLE + "ClientEntityEvents.ENTITY_LOAD",
+			CLIENT_PLAY + ".INIT",
+			CLIENT_PLAY + ".JOIN"
 	};
 
 	private final Map<String, Object[]> known = new HashMap<>();
@@ -65,7 +78,9 @@ public final class EventReplay {
 		if (added.containsKey(COMMANDS + ".EVENT")) {
 			Object commands = invoke(server, "getCommands");
 			Object selection = get(findClass("net/minecraft/commands/Commands$CommandSelection"), isIntegrated ? "INTEGRATED" : "DEDICATED");
-			fire(COMMANDS + ".EVENT", invoke(commands, "getDispatcher"), context(invoke(server, "registryAccess"), invoke(get(server, "worldData"), "enabledFeatures")), selection);
+			fire(COMMANDS + ".EVENT", invoke(commands, "getDispatcher"),
+					context(invoke(server, "registryAccess"), invoke(get(server, "worldData"), "enabledFeatures")),
+					selection);
 			for (Object player : players) invoke(commands, "sendCommands", player);
 		}
 		fire(LIFECYCLE + "ServerLifecycleEvents.SERVER_STARTING", server);
@@ -74,12 +89,17 @@ public final class EventReplay {
 		for (Object level : levels) fire(LIFECYCLE + "ServerLevelEvents.LOAD", server, level);
 		fire(LIFECYCLE + "ServerLifecycleEvents.SERVER_STARTED", server);
 		if (added.containsKey(LIFECYCLE + "ServerEntityEvents.ENTITY_LOAD")) {
-			for (Object level : levels) for (Object entity : copy(invoke(level, "getAllEntities"))) fire(LIFECYCLE + "ServerEntityEvents.ENTITY_LOAD", entity, level);
+			for (Object level : levels) {
+				for (Object entity : copy(invoke(level, "getAllEntities"))) fire(LIFECYCLE + "ServerEntityEvents.ENTITY_LOAD", entity, level);
+			}
 		}
 		for (Object player : players) {
 			Object connection = get(player, "connection");
 			fire(SERVER_PLAY + ".INIT", connection, server);
-			if (added.containsKey(SERVER_PLAY + ".JOIN")) fire(SERVER_PLAY + ".JOIN", connection, invoke(findClass(API + "networking/v1/ServerPlayNetworking"), "getSender", player), server);
+			if (added.containsKey(SERVER_PLAY + ".JOIN")) {
+				Object sender = invoke(findClass(API + "networking/v1/ServerPlayNetworking"), "getSender", player);
+				fire(SERVER_PLAY + ".JOIN", connection, sender, server);
+			}
 		}
 	}
 
@@ -90,15 +110,21 @@ public final class EventReplay {
 
 		if (added.containsKey(CLIENT_COMMANDS + ".EVENT")) {
 			Class<?> internals = findClass("net/fabricmc/fabric/impl/command/client/ClientCommandInternals");
-			fire(CLIENT_COMMANDS + ".EVENT", invoke(internals, "getActiveDispatcher"), context(invoke(connection, "registryAccess"), invoke(connection, "enabledFeatures")));
+			fire(CLIENT_COMMANDS + ".EVENT", invoke(internals, "getActiveDispatcher"),
+					context(invoke(connection, "registryAccess"), invoke(connection, "enabledFeatures")));
 			invoke(internals, "addCommands", invoke(connection, "getCommands"), invoke(connection, "getSuggestionsProvider"));
 		}
 		fire(CLIENT_PLAY + ".INIT", connection, client);
 		fire(CLIENT_LIFECYCLE + "ClientLevelEvents.AFTER_CLIENT_LEVEL_CHANGE", client, level);
 		if (added.containsKey(CLIENT_LIFECYCLE + "ClientEntityEvents.ENTITY_LOAD")) {
-			for (Object entity : copy(invoke(level, "entitiesForRendering"))) fire(CLIENT_LIFECYCLE + "ClientEntityEvents.ENTITY_LOAD", entity, level);
+			for (Object entity : copy(invoke(level, "entitiesForRendering"))) {
+				fire(CLIENT_LIFECYCLE + "ClientEntityEvents.ENTITY_LOAD", entity, level);
+			}
 		}
-		if (added.containsKey(CLIENT_PLAY + ".JOIN")) fire(CLIENT_PLAY + ".JOIN", connection, invoke(findClass(API + "client/networking/v1/ClientPlayNetworking"), "getSender"), client);
+		if (added.containsKey(CLIENT_PLAY + ".JOIN")) {
+			Object sender = invoke(findClass(API + "client/networking/v1/ClientPlayNetworking"), "getSender");
+			fire(CLIENT_PLAY + ".JOIN", connection, sender, client);
+		}
 	}
 
 	private static Object context(Object registries, Object features) throws ReflectiveOperationException {

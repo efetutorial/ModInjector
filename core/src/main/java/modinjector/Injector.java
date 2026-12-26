@@ -1,33 +1,24 @@
 package modinjector;
 
-import java.lang.ref.SoftReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collection;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.CopyOnWriteArrayList;
 
+import modinjector.ModReader.Code;
 import net.fabricmc.loader.impl.FabricLoaderImpl;
 import net.fabricmc.loader.impl.discovery.ModCandidateImpl;
 import org.objectweb.asm.ClassReader;
-import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.ClassNode;
 
 import static modinjector.AccessWideners.applyAccessWidener;
-import static modinjector.AccessWideners.opened;
-import static modinjector.AddedFields.addedDefaults;
-import static modinjector.AddedFields.initializers;
 import static modinjector.BridgeInstaller.createBridge;
 import static modinjector.BridgeInstaller.patchesApplied;
 import static modinjector.ClassTools.depth;
@@ -35,18 +26,13 @@ import static modinjector.ClassTools.loadClasses;
 import static modinjector.ClassTools.readClass;
 import static modinjector.ClassTools.supertypes;
 import static modinjector.CodeRedirector.patchModClass;
-import static modinjector.FinalFields.constants;
+import static modinjector.FinalFields.constantOwners;
 import static modinjector.FinalFields.openWrittenFields;
-import static modinjector.FinalFields.written;
 import static modinjector.GameRewriter.watchChangedClasses;
 import static modinjector.KeyMappings.redirectKeys;
-import static modinjector.Linker.addedMethods;
-import static modinjector.MethodOverrides.forcedOverrides;
-import static modinjector.MethodOverrides.originals;
+import static modinjector.Linker.forgetAddedMethods;
 import static modinjector.MethodOverrides.applyForcedOverrides;
-import static modinjector.MethodOverrides.overrides;
-import static modinjector.MethodOverrides.virtualOverrides;
-import static modinjector.MixinApplier.appliedInitializers;
+import static modinjector.MethodOverrides.overriddenJdkNames;
 import static modinjector.MixinApplier.delegate;
 import static modinjector.MixinConfigs.collectMixins;
 import static modinjector.MixinConfigs.initMixins;
@@ -55,28 +41,17 @@ import static modinjector.ModReader.checkDependencies;
 import static modinjector.ModReader.readMod;
 import static modinjector.ModReader.sortClasses;
 import static modinjector.ModRegistry.register;
-import static modinjector.ModResources.modResources;
 import static modinjector.Natives.deoptimizeReaders;
-import static modinjector.Natives.trustedLookup;
 import static modinjector.Redefinitions.applyRedefinitions;
-import static modinjector.Redefinitions.pending;
+import static modinjector.Redefinitions.collect;
+import static modinjector.Redefinitions.discard;
 import static modinjector.ReflectionPatcher.expose;
-import static modinjector.ReflectionPatcher.exposed;
-import static modinjector.ReflectionPatcher.holderHistory;
-import static modinjector.ReflectionPatcher.memberHolders;
-import static modinjector.ReflectionPatcher.members;
-import static modinjector.State.accessors;
-import static modinjector.State.classLoader;
-import static modinjector.State.erased;
-import static modinjector.State.handlers;
-import static modinjector.State.mixinsMap;
-import static modinjector.State.modClasses;
-import static modinjector.State.proxied;
-import static modinjector.State.renamed;
-import static modinjector.State.targets;
-import static modinjector.State.trusted;
+import static modinjector.ReflectionPatcher.exposeAgain;
+import static modinjector.Environment.classLoader;
 
 public final class Injector {
+
+	private static boolean isStarted;
 
 	/**
 	 * Called from native code, once for each mod. The game notices nothing until {@link Redefinitions#applyRedefinitions}.
@@ -84,12 +59,12 @@ public final class Injector {
 	 * @param jar - the whole mod with its nested jars
 	 */
 	public static void load(byte[] jar) {
-		synchronized (State.class) {
+		synchronized (Environment.class) {
 			Runnable rollback = () -> {};
 			Thread.currentThread().setContextClassLoader(Injector.class.getClassLoader()); // for ServiceLoader
 			try {
-				if (classLoader == null) start();
-				pending = new LinkedHashMap<>();
+				if (!isStarted) start();
+				collect();
 				rollback = snapshot();
 
 				Map<ModCandidateImpl, Map<String, byte[]>> mods = new LinkedHashMap<>();
@@ -106,7 +81,7 @@ public final class Injector {
 				EventReplay events = new EventReplay();
 				boolean hasNewEntries = register(mods); // mixins are enabled last, otherwise the game would call them before the mod is ready
 				applyRedefinitions();
-			patchesApplied();
+				patchesApplied();
 				for (Class<?> target : changed) expose(target);
 				events.run();
 				ResourceReload.run(mods, hasNewEntries);
@@ -116,15 +91,15 @@ public final class Injector {
 				throwable.printStackTrace();
 				rollback.run();
 			} finally {
-				pending = null;
+				discard();
 			}
 		}
 	}
 
-	public static void start() throws Exception {
-		classLoader = Injector.class.getClassLoader();
-		if (!classLoader.getClass().getName().endsWith("KnotClassLoader")) throw new IllegalStateException("Loaded by " + classLoader + ", not by KnotClassLoader");
-		trusted = trustedLookup();
+	private static void start() throws Exception {
+		if (!classLoader.getClass().getName().endsWith("KnotClassLoader")) {
+			throw new IllegalStateException("Loaded by " + classLoader + ", not by KnotClassLoader");
+		}
 
 		Method addUrlFwd = classLoader.getClass().getMethod("addUrlFwd", URL.class);
 		addUrlFwd.setAccessible(true);
@@ -134,26 +109,15 @@ public final class Injector {
 		cleaner.setDaemon(true);
 		cleaner.setPriority(Thread.MIN_PRIORITY);
 		cleaner.start();
+		isStarted = true;
 	}
 
 	/** The returned action restores everything, so that a broken mod does not affect the next ones. */
-	public static Runnable snapshot() throws Exception {
-		List<Runnable> actions = new ArrayList<>();
-		List<Map<?, ?>> maps = Arrays.asList(
-				mixinsMap, modResources, modClasses, erased, accessors, handlers, proxied, renamed,
-				addedDefaults, initializers, appliedInitializers,
-				members, exposed, memberHolders,
-				virtualOverrides, originals,
-				(Map<?, ?>) loaderField("modMap")
+	private static Runnable snapshot() throws ReflectiveOperationException {
+		return Rollback.snapshot(
+				List.of((Map<?, ?>) loaderField("modMap")),
+				List.of((List<?>) loaderField("mods"), mixinConfigs())
 		);
-		List<Collection<?>> collections = Arrays.asList(
-				targets, overrides, written, forcedOverrides, holderHistory,
-				mixinConfigs(),
-				(List<?>) loaderField("mods")
-		);
-		for (Map<?, ?> map : maps) actions.add(snapshot(map));
-		for (Collection<?> collection : collections) actions.add(snapshot(collection));
-		return () -> actions.forEach(Runnable::run);
 	}
 
 	private static Object loaderField(String name) throws ReflectiveOperationException {
@@ -162,72 +126,49 @@ public final class Injector {
 		return field.get(FabricLoaderImpl.INSTANCE);
 	}
 
-	@SuppressWarnings("unchecked")
-	private static <K, V> Runnable snapshot(Map<K, V> map) {
-		Map<K, V> copy = new HashMap<>(map);
-		copy.replaceAll((key, value) -> value instanceof CopyOnWriteArrayList<?> list ? (V) new CopyOnWriteArrayList<>(list) : value);
-		return () -> {
-			map.keySet().retainAll(copy.keySet());
-			map.putAll(copy);
-		};
-	}
-
-	private static <T> Runnable snapshot(Collection<T> collection) {
-		List<T> copy = new ArrayList<>(collection);
-		return () -> {
-			collection.clear();
-			collection.addAll(copy);
-		};
-	}
-
 	/** Prepares new versions of game classes, {@link Redefinitions#applyRedefinitions} enables them. */
 	public static Set<Class<?>> applyMods(Map<ModCandidateImpl, Map<String, byte[]>> mods) throws Throwable {
 		Field delegate = classLoader.getClass().getDeclaredField("delegate");
 		delegate.setAccessible(true);
 
-		Map<String, String[]> configs = new LinkedHashMap<>(); // name -> {content, mod id}
-		List<byte[]> mixins = new ArrayList<>(), others = new ArrayList<>();
-		mods.forEach((mod, files) -> sortClasses(mod, files, configs, mixins, others));
+		Code code = new Code();
+		mods.forEach((mod, files) -> sortClasses(mod, files, code));
 
-		for (byte[] bytecode : others) {
+		for (byte[] bytecode : code.classes()) {
 			ClassNode node = readClass(bytecode);
 			redirectKeys(node);
-			modClasses.put(node.name, node);
+			ModClasses.add(node);
 		}
-		Set<Class<?>> changed = collectMixins(mixins);
+		Set<Class<?>> changed = collectMixins(code.mixins());
 		addDependentTargets(changed);
 		for (Map.Entry<ModCandidateImpl, Map<String, byte[]>> mod : mods.entrySet()) {
 			String accessWidener = mod.getKey().getMetadata().getClassTweaker();
 			if (accessWidener != null) applyAccessWidener(new String(mod.getValue().get(accessWidener), StandardCharsets.UTF_8));
 		}
 
-		others.sort(Comparator.comparingInt(bytecode -> depth(new ClassReader(bytecode).getClassName()))); // parents before children
-		byte[][] patched = new byte[others.size()][];
-		for (int i = 0; i < patched.length; i++) patched[i] = patchModClass(readClass(others.get(i)));
+		List<byte[]> classes = code.classes();
+		classes.sort(Comparator.comparingInt(bytecode -> depth(new ClassReader(bytecode).getClassName()))); // parents before children
+		byte[][] patched = new byte[classes.size()][];
+		for (int i = 0; i < patched.length; i++) patched[i] = patchModClass(readClass(classes.get(i)));
 		loadClasses(patched, null);
-		System.out.println("[Injector] Loaded " + patched.length + " classes and " + mixins.size() + " mixins");
+		System.out.println("[Injector] Loaded " + patched.length + " classes and " + code.mixins().size() + " mixins");
 
-		for (Class<?> target : changed) originals.keySet().removeIf(method -> method.startsWith(Type.getInternalName(target) + "."));
-		addedMethods.values().forEach(Map::clear);
-		initMixins(delegate.get(classLoader), configs, changed);
+		changed.forEach(MethodOverrides::forgetOriginals);
+		forgetAddedMethods();
+		initMixins(delegate.get(classLoader), code.configs(), changed);
 		applyForcedOverrides(changed);
 		createBridge();
 		openWrittenFields();
-		if (!proxied.isEmpty() || !virtualOverrides.isEmpty() || !constants.isEmpty()) watchChangedClasses();
-		if (!opened.isEmpty()) deoptimizeReaders(new String[0]);
-		for (Class<?> target : changed) {
-			members.remove(target);
-			exposed.remove(target);
-			trusted.findSetter(Class.class, "reflectionData", SoftReference.class).invoke(target, (SoftReference<?>) null);
-			expose(target);
-		}
+		if (AddedInterfaces.hasWrapped() || !overriddenJdkNames().isEmpty() || !constantOwners().isEmpty()) watchChangedClasses();
+		if (AccessWideners.hasOpened()) deoptimizeReaders(new String[0]);
+		for (Class<?> target : changed) exposeAgain(target);
 		return changed;
 	}
 
 	/** Rebuilding a class removes jumps to the overrides in its subclasses, so the subclasses are applied again. */
 	public static void addDependentTargets(Set<Class<?>> changed) {
 		Set<Class<?>> dependent = new HashSet<>();
-		for (Class<?> target : targets) {
+		for (Class<?> target : MixinConfigs.targets()) {
 			for (Class<?> parent : supertypes(target, new LinkedHashSet<>())) if (changed.contains(parent)) dependent.add(target);
 		}
 		changed.addAll(dependent);

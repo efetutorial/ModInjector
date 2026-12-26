@@ -7,6 +7,7 @@ import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -14,17 +15,14 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.CopyOnWriteArrayList;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
+import modinjector.ModReader.ConfigFile;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
-import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.AnnotationNode;
 import org.objectweb.asm.tree.ClassNode;
-import org.objectweb.asm.tree.InvokeDynamicInsnNode;
-import org.objectweb.asm.tree.MethodNode;
 import org.spongepowered.asm.mixin.FabricUtil;
 import org.spongepowered.asm.mixin.MixinEnvironment;
 import org.spongepowered.asm.mixin.Mixins;
@@ -43,19 +41,24 @@ import static modinjector.ClassTools.supertypes;
 import static modinjector.MethodOverrides.overrideInherited;
 import static modinjector.MixinApplier.delegate;
 import static modinjector.MixinApplier.postApply;
-import static modinjector.ModResources.modResources;
 import static modinjector.Redefinitions.classBytes;
 import static modinjector.Redefinitions.redefineClass;
-import static modinjector.State.accessors;
-import static modinjector.State.classLoader;
-import static modinjector.State.erased;
-import static modinjector.State.mixinsMap;
-import static modinjector.State.modClasses;
-import static modinjector.State.modIds;
-import static modinjector.State.proxied;
-import static modinjector.State.targets;
+import static modinjector.Environment.classLoader;
 
 public final class MixinConfigs {
+
+	/** All classes of the game that mixins were applied to. */
+	private static final Set<Class<?>> targets = Rollback.set();
+	/** Mods with mixins, Mixin puts their ids into names of methods. */
+	private static final Set<String> modIds = Rollback.set();
+
+	static Set<Class<?>> targets() {
+		return Collections.unmodifiableSet(targets);
+	}
+
+	static Set<String> modIds() {
+		return Collections.unmodifiableSet(modIds);
+	}
 
 	public static Object mixinProcessor() throws ReflectiveOperationException {
 		Field delegateField = classLoader.getClass().getDeclaredField("delegate");
@@ -95,50 +98,16 @@ public final class MixinConfigs {
 			}
 			if (names.isEmpty()) continue;
 			nodes.put(node, names);
-			mixinsMap.put(node.name, mixin);
-			modClasses.put(node.name, node);
+			ModClasses.addMixin(node);
 		}
 		targets.addAll(found);
 
 		for (Map.Entry<ClassNode, List<String>> entry : nodes.entrySet()) {
 			ClassNode node = entry.getKey();
-			if ((node.access & Opcodes.ACC_INTERFACE) != 0) hideInterface(node.name, entry.getValue());
-			else for (String itf : node.interfaces) addInterface(itf, entry.getValue());
+			if ((node.access & Opcodes.ACC_INTERFACE) != 0) AddedInterfaces.addAccessor(node.name, entry.getValue());
+			else for (String itf : node.interfaces) AddedInterfaces.add(itf, entry.getValue());
 		}
 		return found;
-	}
-
-	public static void hideInterface(String name, List<String> names) {
-		accessors.computeIfAbsent(name, k -> new CopyOnWriteArrayList<>()).addAll(names);
-		erased.put(name, "java/lang/Object");
-	}
-
-	public static void addInterface(String name, List<String> names) throws ClassNotFoundException {
-		ClassNode node = modClasses.get(name);
-		if (node == null) {
-			Class<?> itf = findClass(name);
-			List<String> missing = new ArrayList<>(names);
-			for (String target : names) if (itf.isAssignableFrom(findClass(target))) missing.remove(target);
-			if (missing.isEmpty()) return;
-
-			proxied.computeIfAbsent(name, k -> new CopyOnWriteArrayList<>()).addAll(missing);
-			for (Class<?> parent : itf.getInterfaces()) addInterface(Type.getInternalName(parent), missing);
-			return;
-		}
-
-		// A lambda needs the real type of the interface, so such an interface can't be replaced with Object
-		if (modClasses.values().stream().anyMatch(c -> isLambdaIn(name, c))) proxied.computeIfAbsent(name, k -> new CopyOnWriteArrayList<>()).addAll(names);
-		else hideInterface(name, names);
-		for (String parent : node.interfaces) addInterface(parent, names);
-	}
-
-	public static boolean isLambdaIn(String itf, ClassNode node) {
-		for (MethodNode method : node.methods) {
-			for (AbstractInsnNode insn : method.instructions) {
-				if (insn instanceof InvokeDynamicInsnNode && ((InvokeDynamicInsnNode) insn).desc.endsWith(")L" + itf + ";")) return true;
-			}
-		}
-		return false;
 	}
 
 	public static List<String> mixinTargets(ClassNode mixin) {
@@ -160,10 +129,10 @@ public final class MixinConfigs {
 
 	/**
 	 * @param knotClassDelegate instance KnotClassDelegate.class
-	 * @param configs           - mixin configs: name -> {content, mod id}
+	 * @param configs           - mixin configs by name
 	 * @param changed           - classes that mixins have to be applied to
 	 */
-	public static void initMixins(Object knotClassDelegate, Map<String, String[]> configs, Set<Class<?>> changed) throws Exception {
+	public static void initMixins(Object knotClassDelegate, Map<String, ConfigFile> configs, Set<Class<?>> changed) throws Exception {
 		if (changed.isEmpty()) return;
 		Object processor = mixinProcessor();
 		Field pendingField = processor.getClass().getDeclaredField("pendingConfigs");
@@ -171,8 +140,8 @@ public final class MixinConfigs {
 		@SuppressWarnings("unchecked")
 		List<Object> pendingConfigs = (List<Object>) pendingField.get(processor);
 
-		for (Map.Entry<String, String[]> config : configs.entrySet()) {
-			Object mixinConfig = registerConfig(config.getKey(), config.getValue()[0], config.getValue()[1]);
+		for (Map.Entry<String, ConfigFile> config : configs.entrySet()) {
+			Object mixinConfig = registerConfig(config.getKey(), config.getValue().content(), config.getValue().modId());
 			if (mixinConfig != null) pendingConfigs.add(mixinConfig);
 		}
 
@@ -204,11 +173,13 @@ public final class MixinConfigs {
 		// It is used here because the config would be empty without it
 		Object mixinConfig = new org.spongepowered.include.com.google.gson.Gson().fromJson(new StringReader(json.toString()), mixinConfigClazz);
 
-		Method onLoad = mixinConfigClazz.getDeclaredMethod("onLoad", IMixinService.class, String.class, MixinEnvironment.class, IMixinConfigSource.class);
+		Method onLoad = mixinConfigClazz.getDeclaredMethod("onLoad",
+				IMixinService.class, String.class, MixinEnvironment.class, IMixinConfigSource.class);
 		onLoad.setAccessible(true);
 		String uniqueName = modId + "_" + System.currentTimeMillis() + "_" + name;
-		modResources.put(uniqueName, content.getBytes(StandardCharsets.UTF_8)); // MixinExtras reads the config again on its own
-		if (!(boolean) onLoad.invoke(mixinConfig, MixinService.getService(), uniqueName, MixinEnvironment.getDefaultEnvironment(), (IMixinConfigSource) null)) {
+		ModResources.add(uniqueName, content.getBytes(StandardCharsets.UTF_8)); // MixinExtras reads the config again on its own
+		MixinEnvironment environment = MixinEnvironment.getDefaultEnvironment();
+		if (!(boolean) onLoad.invoke(mixinConfig, MixinService.getService(), uniqueName, environment, (IMixinConfigSource) null)) {
 			System.out.println("[Injector] Mixin rejected config " + name + " of " + modId);
 			return null;
 		}

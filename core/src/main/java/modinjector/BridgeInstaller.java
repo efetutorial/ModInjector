@@ -41,24 +41,25 @@ import org.objectweb.asm.tree.VarInsnNode;
 
 import static modinjector.ClassTools.findClass;
 import static modinjector.ClassTools.readClass;
-import static modinjector.Injector.start;
 import static modinjector.Linker.convert;
 import static modinjector.Linker.findConverted;
 import static modinjector.Linker.unwrap;
 import static modinjector.Redefinitions.classBytes;
 import static modinjector.Redefinitions.redefineClass;
-import static modinjector.ReflectionPatcher.holderHistory;
-import static modinjector.ReflectionPatcher.memberHolders;
 import static modinjector.ReflectionPatcher.unreflectAdded;
-import static modinjector.State.proxied;
-import static modinjector.State.trusted;
+import static modinjector.Environment.trusted;
 
 public final class BridgeInstaller {
 
 	/** A class in java.lang through which the changed code of the JDK and Minecraft gets here, see {@link #createBridge}. */
-	static String bridge;
+	private static String bridge;
 	/** Whether the JVM already has the patched classes of the JDK. A mod that failed only prepares them. */
 	private static boolean isJdkPatched;
+
+	/** Internal name of the bridge, null before the first mod. */
+	static String bridge() {
+		return bridge;
+	}
 
 	public static void defineBridge() throws Throwable {
 		String name = "java/lang/RuntimeFabricMod_" + System.currentTimeMillis();
@@ -79,8 +80,8 @@ public final class BridgeInstaller {
 
 		Set<Class<?>> targets = new LinkedHashSet<>();
 		List<Class<?>> interfaces = new ArrayList<>(); // pairs: an interface and a class that has it
-		for (List<String> names : proxied.values()) for (String name : names) targets.add(findClass(name));
-		for (Map.Entry<String, List<String>> entry : proxied.entrySet()) {
+		for (List<String> names : AddedInterfaces.wrapped().values()) for (String name : names) targets.add(findClass(name));
+		for (Map.Entry<String, List<String>> entry : AddedInterfaces.wrapped().entrySet()) {
 			for (String target : entry.getValue()) Collections.addAll(interfaces, findClass(entry.getKey()), findClass(target));
 		}
 		BiFunction<Object, Class<?>, Object> convert = (object, type) -> {
@@ -94,11 +95,11 @@ public final class BridgeInstaller {
 		clazz.getField("bridgeTargets").set(null, Bridge.bridgeTargets);
 		clazz.getField("bridgeConvert").set(null, convert);
 		clazz.getField("bridgeInterfaces").set(null, Bridge.bridgeInterfaces);
-		if (memberHolders.isEmpty()) return;
+		if (!ReflectionPatcher.hasHolders()) return;
 
 		BiFunction<Object, Object, Object> unreflect = ReflectionPatcher::unreflectAdded;
 		clazz.getField("bridgeUnreflect").set(null, unreflect);
-		clazz.getField("bridgeHolders").set(null, holderHistory.toArray(new Class<?>[0]));
+		clazz.getField("bridgeHolders").set(null, ReflectionPatcher.holders());
 		if (isJdkPatched) return;
 
 		Consumer<MethodNode> patchMember = BridgeInstaller::patchConstantPool;
@@ -114,7 +115,7 @@ public final class BridgeInstaller {
 
 	/** Called when everything that {@link #createBridge} prepared is applied. */
 	static void patchesApplied() {
-		isJdkPatched = !memberHolders.isEmpty();
+		isJdkPatched = ReflectionPatcher.hasHolders();
 	}
 
 	/** Annotations are read from the constant pool of the class that really has the member. */
@@ -129,7 +130,9 @@ public final class BridgeInstaller {
 	private static void patchDeclaringClass(MethodNode m) {
 		if (!m.name.equals("getDeclaringClass") || !m.desc.equals("()Ljava/lang/Class;")) return;
 		for (AbstractInsnNode insn : m.instructions.toArray()) {
-			if (insn.getOpcode() == Opcodes.ARETURN) m.instructions.insertBefore(insn, bridgeCall("bridgeOwner", "(Ljava/lang/Class;)Ljava/lang/Class;"));
+			if (insn.getOpcode() == Opcodes.ARETURN) {
+				m.instructions.insertBefore(insn, bridgeCall("bridgeOwner", "(Ljava/lang/Class;)Ljava/lang/Class;"));
+			}
 		}
 	}
 
@@ -141,7 +144,8 @@ public final class BridgeInstaller {
 		} else if (m.name.equals("unreflectVarHandle")) {
 			returnAdded(start, "bridgeVarHandle", new InsnNode(Opcodes.NOP), "Ljava/lang/reflect/Member;", "java/lang/invoke/VarHandle");
 		} else if (m.name.equals("findVarHandle") || m.name.equals("findStaticVarHandle")) {
-			returnAdded(start, "bridgeFindVarHandle", new VarInsnNode(Opcodes.ALOAD, 2), "Ljava/lang/Class;Ljava/lang/String;", "java/lang/invoke/VarHandle");
+			returnAdded(start, "bridgeFindVarHandle", new VarInsnNode(Opcodes.ALOAD, 2),
+					"Ljava/lang/Class;Ljava/lang/String;", "java/lang/invoke/VarHandle");
 		} else if (m.name.equals("unreflectSpecial")) {
 			rejectAdded(start);
 		}
@@ -167,7 +171,8 @@ public final class BridgeInstaller {
 	}
 
 	private static void patchUnsafe(MethodNode m) {
-		if (!Arrays.asList("objectFieldOffset", "staticFieldOffset", "staticFieldBase").contains(m.name) || !m.desc.startsWith("(Ljava/lang/reflect/Field;)")) return;
+		boolean needsAddress = Arrays.asList("objectFieldOffset", "staticFieldOffset", "staticFieldBase").contains(m.name);
+		if (!needsAddress || !m.desc.startsWith("(Ljava/lang/reflect/Field;)")) return;
 		InsnList start = new InsnList();
 		rejectAdded(start);
 		m.instructions.insert(start);
