@@ -2,27 +2,15 @@ module;
 
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <fstream>
 #include <sstream>
 #include <string>
 #include <dlfcn.h>
 #include <jni.h>
-#include <pthread.h>
 #include <sys/uio.h>
 #include <unistd.h>
 
 module modinjector.platform;
-
-import modinjector.injector;
-
-void ShowMessage(const char *message) {
-    fprintf(stderr, "[ModInjector] %s\n", message);
-}
-
-void ExitLibraryThread() {
-    pthread_exit(nullptr);
-}
 
 void *JvmSymbol(const char *name) {
     static void *jvm = dlopen("libjvm.so", RTLD_LAZY | RTLD_NOLOAD);
@@ -45,22 +33,4 @@ bool IsWritable(const void *address) {
         if (target >= start && target < end) return access.contains('w');
     }
     return false;
-}
-
-void NotifyLoaded() {
-}
-
-static void *RunInjectorThread(void *) {
-    RunInjector();
-    return nullptr;
-}
-
-__attribute__((constructor)) static void OnLoad() {
-    pthread_t thread;
-    if (pthread_create(&thread, nullptr, &RunInjectorThread, nullptr) == 0) pthread_detach(thread);
-    else ShowMessage("Failed to start a thread");
-}
-
-extern "C" __attribute__((visibility("default"))) jint JNICALL Agent_OnAttach(JavaVM *, char *, void *) {
-    return JNI_OK;
 }

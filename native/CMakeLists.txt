@@ -30,14 +30,18 @@ if (MOD_JAR AND NOT EXISTS "${CORE_JAR}")
 endif ()
 
 if (WIN32)
-    set(PLATFORM windows)
+    set(PLATFORM_SOURCES platform_windows.cc)
     set(JNI_PLATFORM win32)
+elseif (APPLE)
+    set(PLATFORM_SOURCES platform_unix.cc platform_macos.cc)
+    set(JNI_PLATFORM darwin)
 elseif (CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    set(PLATFORM linux)
+    set(PLATFORM_SOURCES platform_unix.cc platform_linux.cc)
     set(JNI_PLATFORM linux)
 else ()
-    message(FATAL_ERROR "Only Windows and Linux are supported")
+    message(FATAL_ERROR "Only Windows, Linux and macOS are supported")
 endif ()
+list(TRANSFORM PLATFORM_SOURCES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/src/")
 
 # The injector library with the Java part and the mod inside
 function(add_injector NAME CORE MOD)
@@ -61,7 +65,7 @@ function(add_injector NAME CORE MOD)
             ${PROJECT_SOURCE_DIR}/src/hotspot.cc
             ${PROJECT_SOURCE_DIR}/src/injector.cc
             ${PROJECT_SOURCE_DIR}/src/opened_classes.cc
-            ${PROJECT_SOURCE_DIR}/src/platform_${PLATFORM}.cc
+            ${PLATFORM_SOURCES}
             ${PROJECT_SOURCE_DIR}/src/redefinition.cc
             ${PROJECT_SOURCE_DIR}/src/virtual_methods.cc
             "${EMBEDDED}"
@@ -92,7 +96,12 @@ function(add_injector NAME CORE MOD)
     else ()
         find_package(Threads REQUIRED)
         set_target_properties(${NAME} PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
-        target_link_libraries(${NAME} PRIVATE Threads::Threads ${CMAKE_DL_LIBS} -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL)
+        target_link_libraries(${NAME} PRIVATE Threads::Threads ${CMAKE_DL_LIBS} -static-libstdc++ -static-libgcc)
+        if (APPLE)
+            target_link_options(${NAME} PRIVATE -Wl,-exported_symbol,_Agent_OnAttach)
+        else ()
+            target_link_options(${NAME} PRIVATE -Wl,--exclude-libs,ALL)
+        endif ()
     endif ()
 endfunction()
 
