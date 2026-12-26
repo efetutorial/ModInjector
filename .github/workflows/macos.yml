@@ -25,9 +25,12 @@ jobs:
         with:
           distribution: temurin
           java-version: 25
+      - name: Install the compiler
+        run: brew install gcc ninja
       - name: Build the tests
         run: |
-          cmake -G Ninja -S native -B build -DCMAKE_CXX_COMPILER=g++-15 -DMODINJECTOR_TESTS=ON
+          compiler=$(ls "$(brew --prefix gcc)"/bin/g++-[0-9]* | head -1)
+          cmake -G Ninja -S native -B build -DCMAKE_CXX_COMPILER="$compiler" -DMODINJECTOR_TESTS=ON
           cmake --build build
       - name: Run the tests
         run: ctest --test-dir build --output-on-failure
