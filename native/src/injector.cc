@@ -44,7 +44,7 @@ static void DefineClasses() {
     LocalRef<jclass> loaderClass(env, env->GetObjectClass(knotClassLoader));
     jmethodID defineClass = env->GetMethodID(loaderClass, "defineClass", "(Ljava/lang/String;[BII)Ljava/lang/Class;");
     CheckException("The class loader of Fabric can't define classes");
-    for (const Embedded &file : embeddedClasses) {
+    for (const auto &file : embeddedClasses) {
         LocalRef<jbyteArray> bytes = ToByteArray(file);
         LocalRef<jclass> defined(env, env->CallObjectMethod(knotClassLoader, defineClass, nullptr, (jbyteArray) bytes, 0, (jint) file.size));
         CheckException("Failed to define classes of the injector");
@@ -112,7 +112,7 @@ static std::string TryLoadMod() {
 
 void RunInjector() {
     {
-        const std::string error = TryLoadMod();
+        const auto error = TryLoadMod();
         if (env) jvm->DetachCurrentThread();
         if (error.empty()) NotifyLoaded();
         else ShowMessage(error.c_str());

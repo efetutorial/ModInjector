@@ -64,9 +64,9 @@ static jlong ReadLong(JNIEnv *env, jobject object, jlong offset) {
 }
 
 char *KlassOf(JNIEnv *env, jclass clazz) {
-    static const int64_t offset = VmField("java_lang_Class", "_klass_offset");
+    static const auto offset = VmField("java_lang_Class", "_klass_offset");
     if (offset < 0) return nullptr;
-    const jlong klass = ReadLong(env, clazz, offset);
+    const auto klass = ReadLong(env, clazz, offset);
     if (env->ExceptionCheck()) {
         env->ExceptionClear();
         return nullptr;
@@ -76,14 +76,14 @@ char *KlassOf(JNIEnv *env, jclass clazz) {
 
 // JVMTI lists methods in the order HotSpot stores them; nullptr when that does not hold
 char *MethodAddress(JNIEnv *env, jclass clazz, jmethodID method) {
-    static const int64_t methods = VmField("InstanceKlass", "_methods"), data = VmField("Array<Method*>", "_data"), flags = VmField("Method", "_access_flags");
+    static const auto methods = VmField("InstanceKlass", "_methods"), data = VmField("Array<Method*>", "_data"), flags = VmField("Method", "_access_flags");
     char *klass = KlassOf(env, clazz);
     if (!klass || methods < 0 || data < 0 || flags < 0) return nullptr;
 
     jint count = 0;
     JvmtiMemory<jmethodID> ids;
     if (jvmti->GetClassMethods(clazz, &count, std::out_ptr(ids)) != JVMTI_ERROR_NONE) return nullptr;
-    const char *array = Read<char *>(klass + methods);
+    const auto *array = Read<char *>(klass + methods);
     if (count != Read<jint>(array)) return nullptr;
 
     char *result = nullptr;

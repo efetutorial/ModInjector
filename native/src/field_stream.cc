@@ -24,7 +24,7 @@ std::optional<uint32_t> ReadUnsigned5(std::span<const uint8_t> data, size_t &pos
     uint32_t value = 0;
     for (int i = 0; i < UNSIGNED5_MAX_DIGITS; i++) {
         if (position >= data.size() || data[position] == 0) return std::nullopt;
-        const uint32_t digit = data[position++] - 1;
+        const auto digit = static_cast<uint32_t>(data[position++] - 1);
         value += digit << UNSIGNED5_DIGIT_BITS * i;
         if (digit < UNSIGNED5_LAST_DIGIT_LIMIT) return value;
     }
@@ -36,7 +36,7 @@ static std::optional<StreamField> ReadField(std::span<const uint8_t> stream, siz
     const auto nameIndex = ReadUnsigned5(stream, position);
     const auto descIndex = ReadUnsigned5(stream, position);
     const auto offset = ReadUnsigned5(stream, position);
-    const size_t accessPosition = position;
+    const auto accessPosition = position;
     const auto access = ReadUnsigned5(stream, position);
     const auto flags = ReadUnsigned5(stream, position);
     if (!nameIndex || !descIndex || !offset || !access || !flags) return std::nullopt;
@@ -64,7 +64,7 @@ std::optional<std::vector<StreamField>> ReadFieldStream(std::span<const uint8_t>
 
 bool CanClearFinal(std::span<const uint8_t> stream, const StreamField &field) {
     if (!(field.access & JVM_ACC_FINAL)) return false;
-    const int digit = stream[field.accessPosition] - 1;
+    const auto digit = stream[field.accessPosition] - 1;
     if (digit < UNSIGNED5_LAST_DIGIT_LIMIT) return true; // the whole number is in this byte
     return digit - JVM_ACC_FINAL >= UNSIGNED5_LAST_DIGIT_LIMIT; // otherwise the byte would become the last digit
 }

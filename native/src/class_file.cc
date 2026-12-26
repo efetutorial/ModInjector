@@ -32,7 +32,7 @@ uint16_t U2(const char *data) {
 std::vector<std::string_view> ClassNames(jint constants, std::string_view pool, bool allStrings) {
     std::vector<int> indexes(constants);
     std::vector<std::string_view> strings(constants), names(constants);
-    const char *entry = pool.data();
+    const auto *entry = pool.data();
     for (jint i = 1; i < constants; i++) {
         int size = 4; // bytes after the tag, 4 in most entries (JVMS 4.4)
         switch (*entry) {
@@ -55,7 +55,7 @@ std::string Utf8Constant(const std::string &value) {
 }
 
 bool ContainsAny(std::string_view bytes, const std::vector<std::string> &names) {
-    return std::ranges::any_of(names, [&](const std::string &name) { return bytes.contains(name); });
+    return std::ranges::any_of(names, [&](const auto &name) { return bytes.contains(name); });
 }
 
 std::optional<ConstantPool> ReadConstantPool(jclass clazz) {
@@ -67,7 +67,7 @@ std::optional<ConstantPool> ReadConstantPool(jclass clazz) {
 std::string ClassName(jclass clazz) {
     JvmtiMemory<char> signature; // Lpackage/Name;
     Check(jvmti->GetClassSignature(clazz, std::out_ptr(signature), nullptr), "get the name of a class");
-    const std::string_view view = signature.get();
+    const auto view = std::string_view(signature.get());
     return std::string(view.starts_with('L') ? view.substr(1, view.size() - 2) : view);
 }
 
@@ -97,7 +97,7 @@ bool ChecksType(jclass clazz, jint constants, std::string_view pool, const std::
         if (jvmti->GetBytecodes(method, &length, std::out_ptr(code)) != JVMTI_ERROR_NONE) return false; // abstract or native
         for (jint i = 0; i + 2 < length; i++) {
             if (code[i] != JVM_OPC_checkcast && code[i] != JVM_OPC_instanceof) continue;
-            const int index = U2(reinterpret_cast<const char *>(&code[i + 1]));
+            const auto index = U2(reinterpret_cast<const char *>(&code[i + 1]));
             if (index < constants && std::ranges::contains(names, classNames[index])) return true;
         }
         return false;

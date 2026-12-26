@@ -36,7 +36,7 @@ static Bytes Stream(std::initializer_list<uint32_t> numbers) {
 
 static void TestNumbers() {
     for (uint32_t value : {0u, 1u, 190u, 191u, 254u, 255u, 12415u, 0x4019u, 1000000u, 0x7FFFFFFFu, 0xFFFFFFFFu}) {
-        const Bytes bytes = Stream({value});
+        const auto bytes = Stream({value});
         size_t position = 0;
         CHECK(ReadUnsigned5(bytes, position) == value);
         CHECK(position == bytes.size());
@@ -51,7 +51,7 @@ static void TestNumbers() {
 
 static void TestFields() {
     // two fields: a plain one, and one with all optional parts (flags 0x1 | 0x4 | 0x10)
-    const Bytes bytes = Stream({2, 0, /**/ 5, 6, 12, JVM_ACC_PRIVATE, 0, /**/ 300, 7, 16, JVM_ACC_FINAL, 0x15, 40, 41, 42});
+    const auto bytes = Stream({2, 0, /**/ 5, 6, 12, JVM_ACC_PRIVATE, 0, /**/ 300, 7, 16, JVM_ACC_FINAL, 0x15, 40, 41, 42});
     const auto fields = ReadFieldStream(bytes);
     CHECK(fields && fields->size() == 2);
     if (!fields || fields->size() != 2) return;
@@ -68,8 +68,8 @@ static void TestClearFinal() {
     int cleared = 0;
     for (uint32_t access = 0; access <= 0xFFFF; access++) {
         Bytes bytes = Stream({2, 0, 1, 2, 3, access, 0, 4, 5, 6, 7, 0});
-        const StreamField field = (*ReadFieldStream(bytes))[0];
-        const bool possible = CanClearFinal(bytes, field);
+        const auto field = (*ReadFieldStream(bytes))[0];
+        const auto possible = CanClearFinal(bytes, field);
         if (!(access & JVM_ACC_FINAL)) CHECK(!possible);
         if (access & JVM_ACC_FINAL && access < 191) CHECK(possible);
         if (!possible) continue;

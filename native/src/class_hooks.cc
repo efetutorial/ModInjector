@@ -66,7 +66,7 @@ static void JNICALL ClassLoadHook(jvmtiEnv *, JNIEnv *env, jclass redefined, job
     try {
         LocalRef<jbyteArray> result(env, Rewrite(env, data, len));
         if (!result) return;
-        const jsize size = env->GetArrayLength(result);
+        const auto size = env->GetArrayLength(result);
         Check(jvmti->Allocate(size, newData), "allocate a class");
         env->GetByteArrayRegion(result, 0, size, reinterpret_cast<jbyte *>(*newData));
         *newLen = size;
@@ -106,14 +106,14 @@ void EnableHooks(jclass rewriter) {
 
 // Adds what is not there yet and removes the rest from added
 static void AddNew(std::vector<std::string> &known, std::vector<std::string> &added) {
-    std::erase_if(added, [&](const std::string &name) { return std::ranges::contains(known, name); });
+    std::erase_if(added, [&](const auto &name) { return std::ranges::contains(known, name); });
     known.insert(known.end(), added.begin(), added.end());
 }
 
 // Natives.watchClasses
 void JNICALL WatchClasses(JNIEnv *env, jclass, jobjectArray types, jobjectArray methods, jobjectArray mentions) {
     std::vector<std::string> added = ToStrings(env, types), methodNames = ToStrings(env, methods), addedMentions;
-    for (const std::string &mention : ToStrings(env, mentions)) {
+    for (const auto &mention : ToStrings(env, mentions)) {
         addedMentions.push_back(Utf8Constant(mention));
         addedMentions.push_back("L" + mention + ";");
     }
@@ -124,7 +124,7 @@ void JNICALL WatchClasses(JNIEnv *env, jclass, jobjectArray types, jobjectArray 
         AddNew(watchedMentions, addedMentions);
     }
     RetransformMatching(env, [&](jclass clazz, jint constants, std::string_view pool) {
-        const std::string name = ClassName(clazz);
+        const auto name = ClassName(clazz);
         if (IsJvmInternal(name)) return false;
         if (!methodNames.empty() && ContainsAny(pool, methodNames) && IsPatched(env, clazz)) return true; // super calls
         if (ContainsAny(pool, addedMentions)) return true;
@@ -148,7 +148,7 @@ static void DropCompiled(JNIEnv *env, const std::function<bool(jclass, std::stri
         compiledMethods.clear();
     }
     Check(jvmti->SetEventNotificationMode(JVMTI_ENABLE, JVMTI_EVENT_COMPILED_METHOD_LOAD, nullptr), "watch compiled methods");
-    const jvmtiError error = jvmti->GenerateEvents(JVMTI_EVENT_COMPILED_METHOD_LOAD);
+    const auto error = jvmti->GenerateEvents(JVMTI_EVENT_COMPILED_METHOD_LOAD);
     Check(jvmti->SetEventNotificationMode(JVMTI_DISABLE, JVMTI_EVENT_COMPILED_METHOD_LOAD, nullptr), "stop watching compiled methods");
     Check(error, "get compiled methods");
     std::unordered_set<jmethodID> compiled;

@@ -75,7 +75,7 @@ jvmtiError Retransform(JNIEnv *env, std::vector<jclass> classes) {
         }
         result = JVMTI_ERROR_NONE;
         for (jclass clazz : classes) { // one bad class rejects the whole batch
-            const jvmtiError error = jvmti->RetransformClasses(1, &clazz);
+            const auto error = jvmti->RetransformClasses(1, &clazz);
             if (error == JVMTI_ERROR_NONE) continue;
             LogRejected(clazz, error);
             result = error;
@@ -97,7 +97,7 @@ void RetransformMatching(JNIEnv *env, const std::function<bool(jclass, jint, std
 
 // Natives.redefineClasses
 jobjectArray JNICALL RedefineClasses(JNIEnv *env, jclass, jobjectArray targets, jobjectArray contents) {
-    const jsize count = env->GetArrayLength(targets);
+    const auto count = env->GetArrayLength(targets);
     if (env->GetArrayLength(contents) != count) throw std::invalid_argument("Classes and their bytes must have the same length");
     std::vector<jclass> classes(count);
     std::vector<std::vector<unsigned char>> bytes(count);
@@ -118,8 +118,8 @@ jobjectArray JNICALL RedefineClasses(JNIEnv *env, jclass, jobjectArray targets, 
     if (count == 0) return errors;
 
     // one bad class rejects the whole batch before the game stops, so halving costs few pauses
-    const std::function<void(jsize, jsize)> redefine = [&](jsize from, jsize size) {
-        const jvmtiError error = jvmti->RedefineClasses(size, &definitions[from]);
+    const auto redefine = [&](this const auto &self, jsize from, jsize size) -> void {
+        const auto error = jvmti->RedefineClasses(size, &definitions[from]);
         if (error == JVMTI_ERROR_NONE) return;
         if (size == 1) {
             LocalRef<jstring> name(env, env->NewStringUTF(ErrorName(error).c_str()));
@@ -127,8 +127,8 @@ jobjectArray JNICALL RedefineClasses(JNIEnv *env, jclass, jobjectArray targets, 
             env->SetObjectArrayElement(errors, from, name);
             return;
         }
-        redefine(from, size / 2);
-        redefine(from + size / 2, size - size / 2);
+        self(from, size / 2);
+        self(from + size / 2, size - size / 2);
     };
     ChangeClasses(env, classes, [&] {
         redefine(0, count);

@@ -50,7 +50,7 @@ void JNICALL SetField(JNIEnv *env, jclass, jobject reflected, jobject self, jobj
     CheckJava(env);
     jclass owner = (jclass) env->CallObjectMethod(reflected, getOwner);
     CheckJava(env);
-    const Target target = {env, owner, env->FromReflectedField(reflected), self, value};
+    const auto target = Target{env, owner, env->FromReflectedField(reflected), self, value};
     CheckJava(env);
 
     switch (FieldType(owner, target.field)) {

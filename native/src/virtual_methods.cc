@@ -30,8 +30,8 @@ bool Contains(JNIEnv *env, const std::vector<jclass> &classes, jclass clazz) {
 
 // JVM looks for a method in three places: vtable, itable and the list of inherited default methods
 static void ApplyPatches(JNIEnv *env, jclass clazz) {
-    static const int64_t vtable = VmSize("InstanceKlass"), vtableLength = VmField("Klass", "_vtable_len"), itableLength = VmField("InstanceKlass", "_itable_len");
-    static const int64_t defaults = VmField("InstanceKlass", "_default_methods"), data = VmField("Array<Method*>", "_data");
+    static const auto vtable = VmSize("InstanceKlass"), vtableLength = VmField("Klass", "_vtable_len"), itableLength = VmField("InstanceKlass", "_itable_len");
+    static const auto defaults = VmField("InstanceKlass", "_default_methods"), data = VmField("Array<Method*>", "_data");
     char *klass = KlassOf(env, clazz);
     if (!klass) throw std::runtime_error("Can't find a class in the memory of the JVM");
     char *list = Read<char *>(klass + defaults);
