@@ -28,7 +28,7 @@ public class ModResources extends URLStreamHandler {
 	//
 	//    @Override
 	//    public void connect() {
-	//        // Соединение всегда "установлено", так как данные в памяти
+	//        // The connection is always "open" because the data is in memory
 	//    }
 	//
 	//    @Override
@@ -38,23 +38,23 @@ public class ModResources extends URLStreamHandler {
 	//}
 
 	/**
-	 * ** Код написан с помощью Gemini
-	 * Генерирует класс URLMemoryConnection, который позволяет загрузить класс
-	 * из byte[]
+	 * ** Written with the help of Gemini
+	 * Generates the class MemoryURLConnection, which allows loading a class
+	 * from byte[]
 	 *
-	 * @return byte[] сгенерированного класса
+	 * @return byte[] of the generated class
 	 */
 	public static byte[] generateMemoryURLConnection() {
 		ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_FRAMES);
 
-		// 1. Определение заголовка класса
+		// 1. Class header
 		// public class MemoryURLConnection extends java.net.URLConnection
 		cw.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC + Opcodes.ACC_SUPER, "MemoryURLConnection", null, "java/net/URLConnection", null);
 
-		// 2. Поле: private final byte[] data;
+		// 2. Field: private final byte[] data;
 		cw.visitField(Opcodes.ACC_PRIVATE + Opcodes.ACC_FINAL, "data", "[B", null, null).visitEnd();
 
-		// 3. Конструктор: public MemoryURLConnection(URL url, byte[] data)
+		// 3. Constructor: public MemoryURLConnection(URL url, byte[] data)
 		{
 			MethodVisitor mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "(Ljava/net/URL;[B)V", null, null);
 			mv.visitCode();
@@ -67,11 +67,11 @@ public class ModResources extends URLStreamHandler {
 			mv.visitFieldInsn(Opcodes.PUTFIELD, "MemoryURLConnection", "data", "[B");
 
 			mv.visitInsn(Opcodes.RETURN);
-			mv.visitMaxs(0, 0); // Автоматически вычисляется благодаря COMPUTE_FRAMES
+			mv.visitMaxs(0, 0); // calculated automatically because of COMPUTE_FRAMES
 			mv.visitEnd();
 		}
 
-		// 4. Метод: public void connect() { }
+		// 4. Method: public void connect() { }
 		{
 			MethodVisitor mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "connect", "()V", null, null);
 			mv.visitCode();
@@ -80,7 +80,7 @@ public class ModResources extends URLStreamHandler {
 			mv.visitEnd();
 		}
 
-		// 5. Метод: public InputStream getInputStream()
+		// 5. Method: public InputStream getInputStream()
 		{
 			MethodVisitor mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "getInputStream", "()Ljava/io/InputStream;", null, null);
 			mv.visitCode();

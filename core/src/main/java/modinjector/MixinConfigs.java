@@ -200,9 +200,8 @@ public final class MixinConfigs {
 		JsonObject json = new Gson().fromJson(content, JsonObject.class);
 		json.addProperty("required", false);
 		Class<?> mixinConfigClazz = Class.forName("org.spongepowered.asm.mixin.transformer.MixinConfig");
-		// у Mixin своя версия Gson,
-		// которая как-то по другому читает все. Поэтому юзаем ее.
-		// без этого конфиг получится пустым
+		// Mixin has its own version of Gson that reads everything in a different way.
+		// It is used here because the config would be empty without it
 		Object mixinConfig = new org.spongepowered.include.com.google.gson.Gson().fromJson(new StringReader(json.toString()), mixinConfigClazz);
 
 		Method onLoad = mixinConfigClazz.getDeclaredMethod("onLoad", IMixinService.class, String.class, MixinEnvironment.class, IMixinConfigSource.class);

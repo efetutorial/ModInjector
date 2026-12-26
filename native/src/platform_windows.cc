@@ -45,7 +45,9 @@ static DWORD WINAPI RunInjectorThread(LPVOID) {
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         library = instance;
-        CreateThread(nullptr, 0, &RunInjectorThread, nullptr, 0, nullptr);
+        HANDLE thread = CreateThread(nullptr, 0, &RunInjectorThread, nullptr, 0, nullptr);
+        if (!thread) return FALSE;
+        CloseHandle(thread); // the thread keeps running
     }
     return TRUE;
 }

@@ -60,15 +60,15 @@ public final class ClassTools {
 
 	// par1 Reference KnotClassDelegate.class
 	public static byte[] getClassBytes(Object knotClassDelegateInst, String className) throws NoSuchMethodException, InvocationTargetException, IllegalAccessException {
-		// Класс KnotClassDelegate.class
+		// KnotClassDelegate.class
 		Class<?> kClassDelegate = knotClassDelegateInst.getClass();
-		// Получает метод дающий байт-код класса после применения миксин
+		// The method that returns bytecode of a class after mixins are applied
 		Method methodGetBytes = kClassDelegate
 				.getDeclaredMethod("getPostMixinClassByteArray", String.class, boolean.class);
 
 		methodGetBytes.setAccessible(true);
 		@SuppressWarnings("UnnecessaryLocalVariable")
-		byte[] clazzAfterMixins = (byte[]) methodGetBytes.invoke(knotClassDelegateInst, className, false); // true тут юзается только для Log4j класса (судя по MinecraftGameProvider.setupLogHandler)
+		byte[] clazzAfterMixins = (byte[]) methodGetBytes.invoke(knotClassDelegateInst, className, false); // true is only used for a Log4j class, judging by MinecraftGameProvider.setupLogHandler
 
 		return clazzAfterMixins;
 	}
@@ -79,10 +79,10 @@ public final class ClassTools {
 
 		cw.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC + Opcodes.ACC_SUPER, writerName, null, "org/objectweb/asm/ClassWriter", null);
 
-		// Добавляем поле для хранения лоадера
+		// A field for the class loader
 		cw.visitField(Opcodes.ACC_PRIVATE + Opcodes.ACC_FINAL, "loader", "Ljava/lang/ClassLoader;", null, null).visitEnd();
 
-		// Конструктор: public FixedClassWriter(int flags, ClassLoader loader)
+		// Constructor: public FixedClassWriter(int flags, ClassLoader loader)
 		{
 			MethodVisitor mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "(ILjava/lang/ClassLoader;)V", null, null);
 			mv.visitCode();
@@ -99,7 +99,7 @@ public final class ClassTools {
 			mv.visitEnd();
 		}
 
-		// Переопределяем getClassLoader()
+		// Overrides getClassLoader()
 		{
 			MethodVisitor mv = cw.visitMethod(Opcodes.ACC_PROTECTED, "getClassLoader", "()Ljava/lang/ClassLoader;", null, null);
 			mv.visitCode();

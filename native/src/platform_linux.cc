@@ -1,10 +1,11 @@
 module;
 
-#include <cinttypes>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
-#include <cstdlib>
+#include <fstream>
+#include <sstream>
+#include <string>
 #include <dlfcn.h>
 #include <jni.h>
 #include <pthread.h>
@@ -34,22 +35,16 @@ bool ReadSafely(const char *address, void *result, size_t size) {
 }
 
 bool IsWritable(const void *address) {
-    FILE *maps = fopen("/proc/self/maps", "r");
-    if (!maps) return false;
     const auto target = reinterpret_cast<uintptr_t>(address);
-    char *line = nullptr;
-    size_t capacity = 0;
-    bool writable = false;
-    while (getline(&line, &capacity, maps) > 0) {
-        uintptr_t start, end;
-        char access[sizeof("rwxp")]; // %4s below reads these 4 characters
-        if (sscanf(line, "%" SCNxPTR "-%" SCNxPTR " %4s", &start, &end, access) != 3 || target < start || target >= end) continue;
-        writable = access[1] == 'w';
-        break;
+    std::ifstream maps("/proc/self/maps");
+    for (std::string line; std::getline(maps, line);) { // 7f0000000000-7f0000001000 rw-p ...
+        uintptr_t start = 0, end = 0;
+        char dash = 0;
+        std::string access;
+        if (!(std::istringstream(line) >> std::hex >> start >> dash >> end >> access)) continue;
+        if (target >= start && target < end) return access.contains('w');
     }
-    free(line);
-    fclose(maps);
-    return writable;
+    return false;
 }
 
 void NotifyLoaded() {
@@ -63,6 +58,7 @@ static void *RunInjectorThread(void *) {
 __attribute__((constructor)) static void OnLoad() {
     pthread_t thread;
     if (pthread_create(&thread, nullptr, &RunInjectorThread, nullptr) == 0) pthread_detach(thread);
+    else ShowMessage("Failed to start a thread");
 }
 
 extern "C" __attribute__((visibility("default"))) jint JNICALL Agent_OnAttach(JavaVM *, char *, void *) {

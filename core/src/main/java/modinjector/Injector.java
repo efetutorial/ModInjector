@@ -135,9 +135,8 @@ public final class Injector {
 		if (!classLoader.getClass().getName().endsWith("KnotClassLoader")) throw new IllegalStateException("Loaded by " + classLoader + ", not by KnotClassLoader");
 		trusted = trustedLookup();
 
-		// Нужно, потому что когда происходит COMPUTE_FRAMES
-		// классрайтер пытается взять классы под ремапом из
-		// своего лоадера (который его загрузил), а их там нет
+		// Needed because with COMPUTE_FRAMES ClassWriter looks for remapped classes
+		// in its own class loader (the one that loaded it), and they are not there
 		loadClasses(new byte[][] {generateFixedWriter()}, clazz -> {
 			try {
 				//noinspection unchecked

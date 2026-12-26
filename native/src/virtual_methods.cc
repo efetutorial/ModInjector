@@ -3,8 +3,8 @@ module;
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <mutex>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 #include <jni.h>
@@ -12,12 +12,15 @@ module;
 
 module modinjector.virtual_methods;
 
+import modinjector.class_file;
 import modinjector.environment;
+import modinjector.errors;
+import modinjector.handles;
 import modinjector.hotspot;
 import modinjector.opened_classes;
 
 struct VirtualPatch { jclass target, parent; jmethodID original; char *method; };
-static std::recursive_mutex patchLock;
+static std::recursive_mutex patchLock; // guards everything below
 static std::vector<VirtualPatch> virtualPatches; // superclasses first
 static std::vector<jclass> patchHolders, patchedClasses;
 
@@ -30,6 +33,7 @@ static void ApplyPatches(JNIEnv *env, jclass clazz) {
     static const int64_t vtable = VmSize("InstanceKlass"), vtableLength = VmField("Klass", "_vtable_len"), itableLength = VmField("InstanceKlass", "_itable_len");
     static const int64_t defaults = VmField("InstanceKlass", "_default_methods"), data = VmField("Array<Method*>", "_data");
     char *klass = KlassOf(env, clazz);
+    if (!klass) throw std::runtime_error("Can't find a class in the memory of the JVM");
     char *list = Read<char *>(klass + defaults);
 
     std::lock_guard lock(patchLock);
@@ -65,13 +69,18 @@ void RestorePatches(JNIEnv *env, const std::vector<jclass> &classes) {
     for (jclass clazz : patchedClasses) if (Contains(env, classes, clazz)) ApplyPatches(env, clazz);
 }
 
-void JNICALL ClassPrepareHook(jvmtiEnv *, JNIEnv *env, jthread, jclass clazz) {
+// Applies all patches to a class that is ready to use, if there are any for it
+static void PatchClass(JNIEnv *env, jclass clazz) {
     jboolean isInterface = JNI_FALSE;
-    jvmti->IsInterface(clazz, &isInterface);
+    Check(jvmti->IsInterface(clazz, &isInterface), "get the kind of a class");
     std::lock_guard lock(patchLock);
-    if (isInterface || Contains(env, patchedClasses, clazz) || !IsPatched(env, clazz)) return;
-    patchedClasses.push_back((jclass) env->NewGlobalRef(clazz));
+    if (isInterface || !IsPatched(env, clazz)) return;
+    if (!Contains(env, patchedClasses, clazz)) patchedClasses.push_back((jclass) env->NewGlobalRef(clazz));
     ApplyPatches(env, clazz);
+}
+
+void JNICALL ClassPrepareHook(jvmtiEnv *, JNIEnv *env, jthread, jclass clazz) {
+    PatchClass(env, clazz);
 }
 
 // Natives.patchVirtual
@@ -79,31 +88,24 @@ jboolean JNICALL PatchVirtual(JNIEnv *env, jclass, jclass target, jclass parent,
     for (auto field : {VmField("Klass", "_vtable_len"), VmField("InstanceKlass", "_itable_len"), VmField("InstanceKlass", "_default_methods"), VmSize("InstanceKlass")}) {
         if (field < 0) return JNI_FALSE;
     }
-    jmethodID originalId = env->FromReflectedMethod(original);
-    char *method = MethodAddress(env, holder, env->FromReflectedMethod(replacement));
-    if (!method || !MethodAddress(env, parent, originalId) || !KlassOf(env, target)) return JNI_FALSE;
+    jmethodID originalId = env->FromReflectedMethod(original), replacementId = env->FromReflectedMethod(replacement);
+    CheckJava(env);
 
     std::lock_guard lock(classesLock);
+    char *method = MethodAddress(env, holder, replacementId);
+    if (!method || !MethodAddress(env, parent, originalId) || !KlassOf(env, target)) return JNI_FALSE;
+    // The event goes first and the list of classes last: a class loaded in between is in both, and no class is missed
+    Check(jvmti->SetEventNotificationMode(JVMTI_ENABLE, JVMTI_EVENT_CLASS_PREPARE, nullptr), "watch prepared classes");
     {
         std::lock_guard patches(patchLock);
         patchHolders.push_back((jclass) env->NewGlobalRef(holder));
         virtualPatches.push_back({(jclass) env->NewGlobalRef(target), (jclass) env->NewGlobalRef(parent), originalId, method});
     }
-    jvmti->SetEventNotificationMode(JVMTI_ENABLE, JVMTI_EVENT_CLASS_PREPARE, nullptr); // subclasses loaded later
-
-    jint count = 0;
-    jclass *classes = nullptr;
-    if (jvmti->GetLoadedClasses(&count, &classes) != JVMTI_ERROR_NONE) return JNI_FALSE;
-    for (jint i = 0; i < count; i++) {
+    for (jclass clazz : LoadedClasses(env)) {
         jint status = 0;
-        jvmti->GetClassStatus(classes[i], &status);
-        if ((status & JVMTI_CLASS_STATUS_PREPARED) && !(status & JVMTI_CLASS_STATUS_ARRAY) && env->IsAssignableFrom(classes[i], target)) {
-            std::lock_guard patches(patchLock);
-            if (Contains(env, patchedClasses, classes[i])) ApplyPatches(env, classes[i]);
-            else ClassPrepareHook(jvmti, env, nullptr, classes[i]);
-        }
-        env->DeleteLocalRef(classes[i]);
+        Check(jvmti->GetClassStatus(clazz, &status), "get the status of a class");
+        if (!(status & JVMTI_CLASS_STATUS_PREPARED) || (status & JVMTI_CLASS_STATUS_ARRAY)) continue;
+        if (env->IsAssignableFrom(clazz, target)) PatchClass(env, clazz);
     }
-    jvmti->Deallocate(reinterpret_cast<unsigned char *>(classes));
     return JNI_TRUE;
 }

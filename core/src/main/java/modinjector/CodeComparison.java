@@ -34,7 +34,7 @@ public final class CodeComparison {
 	// Method insn compare
 
 	public static void normalize(MethodNode m) {
-		// удаляем debug и frames
+		// remove debug information and frames
 		for (Iterator<AbstractInsnNode> it = m.instructions.iterator(); it.hasNext(); ) {
 			AbstractInsnNode insn = it.next();
 			if (insn instanceof LineNumberNode
@@ -140,12 +140,12 @@ public final class CodeComparison {
 				return i1.var == i2.var && i1.incr == i2.incr;
 
 			case AbstractInsnNode.JUMP_INSN:
-				// label-ы игнорируем
+				// labels are ignored
 				return true;
 
 			case AbstractInsnNode.LOOKUPSWITCH_INSN:
 			case AbstractInsnNode.TABLESWITCH_INSN:
-				// упрощённо — считаем одинаковыми
+				// simplified: considered equal
 				return true;
 
 			default:

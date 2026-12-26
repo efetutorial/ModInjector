@@ -3,7 +3,7 @@ module;
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
+#include <deque>
 #include <functional>
 #include <mutex>
 #include <string>
@@ -19,13 +19,15 @@ module modinjector.class_hooks;
 
 import modinjector.class_file;
 import modinjector.environment;
+import modinjector.errors;
+import modinjector.handles;
 import modinjector.opened_classes;
 import modinjector.redefinition;
 import modinjector.virtual_methods;
 
 thread_local std::vector<jbyte> *capturedClass = nullptr;
 static thread_local bool rewriting = false;
-static std::vector<std::string> watchedNames, watchedMentions; // mentions are whole constants or types in descriptors
+static std::vector<std::string> watchedNames, watchedMentions; // guarded by watchLock; mentions are whole constants or types in descriptors
 static std::vector<std::pair<std::string, std::string>> watchedFields;
 static std::mutex watchLock; // class loading must not wait for a redefinition
 static jclass rewriterClass = nullptr;
@@ -38,40 +40,47 @@ static bool IsWatched(std::string_view bytes) {
     });
 }
 
-void JNICALL ClassLoadHook(jvmtiEnv *, JNIEnv *env, jclass redefined, jobject, const char *name, jobject, jint len,
-                           const unsigned char *data, jint *newLen, unsigned char **newData) {
+// The new version of a class from GameRewriter.rewrite, nullptr when it has nothing to change
+static jbyteArray Rewrite(JNIEnv *env, const unsigned char *data, jint len) {
+    LocalRef<jbyteArray> bytes(env, env->NewByteArray(len));
+    CheckJava(env);
+    env->SetByteArrayRegion(bytes, 0, len, reinterpret_cast<const jbyte *>(data));
+    jobject result = env->CallStaticObjectMethod(rewriterClass, rewriteMethod, (jbyteArray) bytes);
+    CheckJava(env);
+    return (jbyteArray) result;
+}
+
+static void JNICALL ClassLoadHook(jvmtiEnv *, JNIEnv *env, jclass redefined, jobject, const char *name, jobject, jint len,
+                                  const unsigned char *data, jint *newLen, unsigned char **newData) {
     if (capturedClass && redefined) { // an unreadable class makes the JVM give up before it stops the game
         capturedClass->assign(data, data + len);
-        if (jvmti->Allocate(1, newData) == JVMTI_ERROR_NONE) {
-            **newData = 0;
-            *newLen = 1;
-        }
+        Check(jvmti->Allocate(1, newData), "allocate a class");
+        **newData = 0;
+        *newLen = 1;
         return;
     }
-    if (rewriting || !rewriteMethod || !name || IsJvmInternal(name)) return;
+    if (rewriting || !name || IsJvmInternal(name)) return;
     if (!IsWatched({reinterpret_cast<const char *>(data), (size_t) len})) return;
 
-    rewriting = true;
-    jbyteArray bytes = env->NewByteArray(len);
-    env->SetByteArrayRegion(bytes, 0, len, reinterpret_cast<const jbyte *>(data));
-    jbyteArray result = (jbyteArray) env->CallStaticObjectMethod(rewriterClass, rewriteMethod, bytes);
-    if (env->ExceptionCheck()) {
+    ScopedValue guard(rewriting, true);
+    try {
+        LocalRef<jbyteArray> result(env, Rewrite(env, data, len));
+        if (!result) return;
+        const jsize size = env->GetArrayLength(result);
+        Check(jvmti->Allocate(size, newData), "allocate a class");
+        env->GetByteArrayRegion(result, 0, size, reinterpret_cast<jbyte *>(*newData));
+        *newLen = size;
+    } catch (const JavaException &) { // the class stays as it was
         env->ExceptionDescribe();
         env->ExceptionClear();
-    } else if (result && jvmti->Allocate(env->GetArrayLength(result), newData) == JVMTI_ERROR_NONE) {
-        *newLen = env->GetArrayLength(result);
-        env->GetByteArrayRegion(result, 0, *newLen, reinterpret_cast<jbyte *>(*newData));
     }
-    env->DeleteLocalRef(bytes);
-    if (result) env->DeleteLocalRef(result);
-    rewriting = false;
 }
 
 // Methods that are part of any code compiled at the moment
 static std::unordered_set<jmethodID> compiledMethods;
 static std::mutex compiledLock; // the JVM reports fresh compilations from its own thread
 
-void JNICALL CompiledMethodHook(jvmtiEnv *, jmethodID method, jint, const void *, jint, const jvmtiAddrLocationMap *, const void *info) {
+static void JNICALL CompiledMethodHook(jvmtiEnv *, jmethodID method, jint, const void *, jint, const jvmtiAddrLocationMap *, const void *info) {
     std::lock_guard lock(compiledLock);
     compiledMethods.insert(method);
     for (auto record = static_cast<const jvmtiCompiledMethodLoadRecordHeader *>(info); record; record = record->next) {
@@ -84,14 +93,21 @@ void JNICALL CompiledMethodHook(jvmtiEnv *, jmethodID method, jint, const void *
 }
 
 void EnableHooks(jclass rewriter) {
-    rewriterClass = (jclass) env->NewGlobalRef(rewriter);
     rewriteMethod = env->GetStaticMethodID(rewriter, "rewrite", "([B)[B");
+    CheckJava(env);
+    rewriterClass = (jclass) env->NewGlobalRef(rewriter);
     jvmtiEventCallbacks callbacks = {};
-    callbacks.ClassFileLoadHook = ClassLoadHook;
-    callbacks.CompiledMethodLoad = CompiledMethodHook;
-    callbacks.ClassPrepare = ClassPrepareHook;
-    jvmti->SetEventCallbacks(&callbacks, sizeof(callbacks));
-    jvmti->SetEventNotificationMode(JVMTI_ENABLE, JVMTI_EVENT_CLASS_FILE_LOAD_HOOK, nullptr);
+    callbacks.ClassFileLoadHook = Guard<ClassLoadHook>::Call;
+    callbacks.CompiledMethodLoad = Guard<CompiledMethodHook>::Call;
+    callbacks.ClassPrepare = Guard<ClassPrepareHook>::Call;
+    Check(jvmti->SetEventCallbacks(&callbacks, sizeof(callbacks)), "set event callbacks");
+    Check(jvmti->SetEventNotificationMode(JVMTI_ENABLE, JVMTI_EVENT_CLASS_FILE_LOAD_HOOK, nullptr), "watch class loading");
+}
+
+// Adds what is not there yet and removes the rest from added
+static void AddNew(std::vector<std::string> &known, std::vector<std::string> &added) {
+    std::erase_if(added, [&](const std::string &name) { return std::ranges::contains(known, name); });
+    known.insert(known.end(), added.begin(), added.end());
 }
 
 // Natives.watchClasses
@@ -103,26 +119,17 @@ void JNICALL WatchClasses(JNIEnv *env, jclass, jobjectArray types, jobjectArray 
     }
     {
         std::lock_guard lock(watchLock);
-        auto known = [](const std::string &name) { return std::ranges::contains(watchedNames, name); };
-        std::erase_if(added, known);
-        std::erase_if(methodNames, known);
-        watchedNames.insert(watchedNames.end(), added.begin(), added.end());
-        watchedNames.insert(watchedNames.end(), methodNames.begin(), methodNames.end());
-        auto knownMention = [](const std::string &mention) { return std::ranges::contains(watchedMentions, mention); };
-        std::erase_if(addedMentions, knownMention);
-        watchedMentions.insert(watchedMentions.end(), addedMentions.begin(), addedMentions.end());
+        AddNew(watchedNames, added);
+        AddNew(watchedNames, methodNames);
+        AddNew(watchedMentions, addedMentions);
     }
     RetransformMatching(env, [&](jclass clazz, jint constants, std::string_view pool) {
-        char *signature = nullptr; // Lname; or Lname$Nested;
-        jvmti->GetClassSignature(clazz, &signature, nullptr);
-        std::string name(signature + 1);
-        jvmti->Deallocate(reinterpret_cast<unsigned char *>(signature));
+        const std::string name = ClassName(clazz);
         if (IsJvmInternal(name)) return false;
         if (!methodNames.empty() && ContainsAny(pool, methodNames) && IsPatched(env, clazz)) return true; // super calls
         if (ContainsAny(pool, addedMentions)) return true;
         if (!ContainsAny(pool, added)) return false;
-        name = name.substr(0, name.find_first_of("$;"));
-        return std::ranges::contains(added, name) || ChecksType(clazz, constants, pool, added);
+        return std::ranges::contains(added, name.substr(0, name.find('$'))) || ChecksType(clazz, constants, pool, added);
     });
 }
 
@@ -133,23 +140,24 @@ void JNICALL WatchField(JNIEnv *env, jclass, jstring name, jstring desc) {
     watchedFields.push_back(field);
 }
 
-// Drops compiled code of the classes whose constant pool matches
+// Drops compiled code of the classes whose constant pool matches. The caller holds classesLock, so only one thread collects methods.
 static void DropCompiled(JNIEnv *env, const std::function<bool(jclass, std::string_view)> &filter) {
     Retransform(env, {rewriterClass}); // any redefinition cancels compilations that are still running
     {
         std::lock_guard lock(compiledLock);
         compiledMethods.clear();
     }
-    jvmti->SetEventNotificationMode(JVMTI_ENABLE, JVMTI_EVENT_COMPILED_METHOD_LOAD, nullptr);
-    jvmti->GenerateEvents(JVMTI_EVENT_COMPILED_METHOD_LOAD);
-    jvmti->SetEventNotificationMode(JVMTI_DISABLE, JVMTI_EVENT_COMPILED_METHOD_LOAD, nullptr);
+    Check(jvmti->SetEventNotificationMode(JVMTI_ENABLE, JVMTI_EVENT_COMPILED_METHOD_LOAD, nullptr), "watch compiled methods");
+    const jvmtiError error = jvmti->GenerateEvents(JVMTI_EVENT_COMPILED_METHOD_LOAD);
+    Check(jvmti->SetEventNotificationMode(JVMTI_DISABLE, JVMTI_EVENT_COMPILED_METHOD_LOAD, nullptr), "stop watching compiled methods");
+    Check(error, "get compiled methods");
     std::unordered_set<jmethodID> compiled;
     {
         std::lock_guard lock(compiledLock);
-        compiled = compiledMethods;
+        compiled.swap(compiledMethods);
     }
     RetransformMatching(env, [&](jclass clazz, jint, std::string_view pool) {
-        return filter(clazz, pool) && AnyMethod(clazz, false, [&](jmethodID method) { return compiled.count(method) > 0; });
+        return filter(clazz, pool) && AnyMethod(clazz, false, [&](jmethodID method) { return compiled.contains(method); });
     });
 }
 
@@ -160,7 +168,7 @@ void JNICALL DeoptimizeReaders(JNIEnv *env, jclass, jobjectArray ownersAndNames)
     for (auto &constant : fields) constant = Utf8Constant(constant);
     if (!fields.empty()) {
         DropCompiled(env, [&](jclass, std::string_view pool) {
-            for (size_t i = 0; i < fields.size(); i += 2) if (pool.contains(fields[i]) && pool.contains(fields[i + 1])) return true;
+            for (size_t i = 0; i + 1 < fields.size(); i += 2) if (pool.contains(fields[i]) && pool.contains(fields[i + 1])) return true;
             return false;
         });
     }
@@ -171,10 +179,7 @@ void JNICALL DeoptimizeReaders(JNIEnv *env, jclass, jobjectArray ownersAndNames)
         if (entry.flags) opened.push_back(entry.clazz);
         if (!entry.isStale) continue;
         entry.isStale = false;
-        char *signature = nullptr;
-        jvmti->GetClassSignature(entry.clazz, &signature, nullptr);
-        stale.push_back(std::string(signature + 1, strlen(signature) - 2)); // descriptors count as well
-        jvmti->Deallocate(reinterpret_cast<unsigned char *>(signature));
+        stale.push_back(ClassName(entry.clazz)); // descriptors count as well
     }
     if (stale.empty()) return;
     DropCompiled(env, [&](jclass clazz, std::string_view pool) { return ContainsAny(pool, stale) && !Contains(env, opened, clazz); });

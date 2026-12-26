@@ -96,8 +96,8 @@ public final class MixinApplier {
 	 * and the schema of targetClass stays exactly as it was before them.
 	 * Methods of other mixins that were created again under different names get their names from before.
 	 *
-	 * @param before - класс до наших миксин
-	 * @param after - класс после наших миксин
+	 * @param before - the class before our mixins
+	 * @param after - the class after our mixins
 	 * @return bytecode of after for redefine
 	 */
 	public static byte[] postApply(ClassNode before, ClassNode after) throws Exception {

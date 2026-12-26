@@ -12,16 +12,20 @@ endif ()
 
 set(JAVA_HOME "$ENV{JAVA_HOME}" CACHE PATH "JDK 17 or newer")
 set(MOD_JAR "" CACHE FILEPATH "Fabric mod to pack")
+option(MODINJECTOR_TESTS "Build tests, a mod is not needed for them" OFF)
 set(CORE_JAR "${CMAKE_CURRENT_SOURCE_DIR}/../core/build/libs/core.jar" CACHE FILEPATH "Java part of the injector")
 
 find_program(JAVA_COMMAND java HINTS "${JAVA_HOME}/bin" NO_DEFAULT_PATH)
 if (NOT JAVA_COMMAND OR NOT EXISTS "${JAVA_HOME}/include/jvmti.h")
     message(FATAL_ERROR "No JDK in \"${JAVA_HOME}\", set JAVA_HOME or pass -DJAVA_HOME=...")
 endif ()
-if (NOT EXISTS "${MOD_JAR}")
+if (NOT MOD_JAR AND NOT MODINJECTOR_TESTS)
     message(FATAL_ERROR "Pass the mod: -DMOD_JAR=/path/to/mod.jar")
 endif ()
-if (NOT EXISTS "${CORE_JAR}")
+if (MOD_JAR AND NOT EXISTS "${MOD_JAR}")
+    message(FATAL_ERROR "No ${MOD_JAR}")
+endif ()
+if (MOD_JAR AND NOT EXISTS "${CORE_JAR}")
     message(FATAL_ERROR "No ${CORE_JAR}, run \"gradlew build\" first")
 endif ()
 
@@ -35,50 +39,67 @@ else ()
     message(FATAL_ERROR "Only Windows and Linux are supported")
 endif ()
 
-set(EMBEDDED "${CMAKE_CURRENT_BINARY_DIR}/generated/embedded.cc")
-file(MAKE_DIRECTORY)
-add_custom_command(
-        OUTPUT "${EMBEDDED}"
-        COMMAND "${JAVA_COMMAND}" "${CMAKE_CURRENT_SOURCE_DIR}/Pack.java" "${CORE_JAR}" "${MOD_JAR}" "${EMBEDDED}"
-        DEPENDS Pack.java "${CORE_JAR}" "${MOD_JAR}"
-        VERBATIM
-)
+# The injector library with the Java part and the mod inside
+function(add_injector NAME CORE MOD)
+    set(EMBEDDED "${CMAKE_CURRENT_BINARY_DIR}/generated/${NAME}/embedded.cc")
+    cmake_path(GET EMBEDDED PARENT_PATH EMBEDDED_DIR)
+    file(MAKE_DIRECTORY "${EMBEDDED_DIR}")
+    add_custom_command(
+            OUTPUT "${EMBEDDED}"
+            COMMAND "${JAVA_COMMAND}" "${PROJECT_SOURCE_DIR}/Pack.java" "${CORE}" "${MOD}" "${EMBEDDED}"
+            DEPENDS "${PROJECT_SOURCE_DIR}/Pack.java" "${CORE}" "${MOD}"
+            VERBATIM
+    )
 
-add_library(modinjector SHARED
-        src/class_file.cc
-        src/class_hooks.cc
-        src/environment.cc
-        src/fields.cc
-        src/hotspot.cc
-        src/injector.cc
-        src/opened_classes.cc
-        src/platform_${PLATFORM}.cc
-        src/redefinition.cc
-        src/virtual_methods.cc
-        "${EMBEDDED}"
-)
-target_sources(modinjector PRIVATE FILE_SET CXX_MODULES FILES
-        src/class_file.cppm
-        src/class_hooks.cppm
-        src/embedded.cppm
-        src/environment.cppm
-        src/fields.cppm
-        src/hotspot.cppm
-        src/injector.cppm
-        src/opened_classes.cppm
-        src/platform.cppm
-        src/redefinition.cppm
-        src/virtual_methods.cppm
-)
-target_include_directories(modinjector PRIVATE "${JAVA_HOME}/include" "${JAVA_HOME}/include/${JNI_PLATFORM}")
+    add_library(${NAME} SHARED
+            ${PROJECT_SOURCE_DIR}/src/class_file.cc
+            ${PROJECT_SOURCE_DIR}/src/class_hooks.cc
+            ${PROJECT_SOURCE_DIR}/src/environment.cc
+            ${PROJECT_SOURCE_DIR}/src/errors.cc
+            ${PROJECT_SOURCE_DIR}/src/field_stream.cc
+            ${PROJECT_SOURCE_DIR}/src/fields.cc
+            ${PROJECT_SOURCE_DIR}/src/hotspot.cc
+            ${PROJECT_SOURCE_DIR}/src/injector.cc
+            ${PROJECT_SOURCE_DIR}/src/opened_classes.cc
+            ${PROJECT_SOURCE_DIR}/src/platform_${PLATFORM}.cc
+            ${PROJECT_SOURCE_DIR}/src/redefinition.cc
+            ${PROJECT_SOURCE_DIR}/src/virtual_methods.cc
+            "${EMBEDDED}"
+    )
+    target_sources(${NAME} PRIVATE FILE_SET CXX_MODULES BASE_DIRS "${PROJECT_SOURCE_DIR}/src" FILES
+            ${PROJECT_SOURCE_DIR}/src/class_file.ixx
+            ${PROJECT_SOURCE_DIR}/src/class_hooks.ixx
+            ${PROJECT_SOURCE_DIR}/src/embedded.ixx
+            ${PROJECT_SOURCE_DIR}/src/environment.ixx
+            ${PROJECT_SOURCE_DIR}/src/errors.ixx
+            ${PROJECT_SOURCE_DIR}/src/field_stream.ixx
+            ${PROJECT_SOURCE_DIR}/src/fields.ixx
+            ${PROJECT_SOURCE_DIR}/src/handles.ixx
+            ${PROJECT_SOURCE_DIR}/src/hotspot.ixx
+            ${PROJECT_SOURCE_DIR}/src/injector.ixx
+            ${PROJECT_SOURCE_DIR}/src/opened_classes.ixx
+            ${PROJECT_SOURCE_DIR}/src/platform.ixx
+            ${PROJECT_SOURCE_DIR}/src/redefinition.ixx
+            ${PROJECT_SOURCE_DIR}/src/virtual_methods.ixx
+    )
+    target_include_directories(${NAME} PRIVATE "${JAVA_HOME}/include" "${JAVA_HOME}/include/${JNI_PLATFORM}")
 
-if (WIN32)
-    target_link_libraries(modinjector PRIVATE user32)
-    if (MINGW)
-        target_link_options(modinjector PRIVATE -static)
+    if (WIN32)
+        target_link_libraries(${NAME} PRIVATE user32)
+        if (MINGW)
+            target_link_options(${NAME} PRIVATE -static)
+        endif ()
+    else ()
+        find_package(Threads REQUIRED)
+        set_target_properties(${NAME} PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+        target_link_libraries(${NAME} PRIVATE Threads::Threads ${CMAKE_DL_LIBS} -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL)
     endif ()
-else ()
-    find_package(Threads REQUIRED)
-    set_target_properties(modinjector PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
-    target_link_libraries(modinjector PRIVATE Threads::Threads ${CMAKE_DL_LIBS} -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL)
+endfunction()
+
+if (MOD_JAR)
+    add_injector(modinjector "${CORE_JAR}" "${MOD_JAR}")
+endif ()
+if (MODINJECTOR_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
 endif ()

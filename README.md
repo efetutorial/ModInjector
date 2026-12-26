@@ -79,6 +79,16 @@ The project has two parts:
 - [`core`](core) runs inside the game: it reads the mod, applies mixins and connects the mod to Fabric Loader.
 - [`native`](native) is a small library written with C++23 modules that starts the core and gives it access to JVMTI and HotSpot.
 
+## Tests
+
+The tests load the native library into a small Java program that stands for the game, so neither Minecraft nor a mod is needed:
+
+```bash
+cmake -G Ninja -S native -B build-tests -DMODINJECTOR_TESTS=ON
+cmake --build build-tests
+ctest --test-dir build-tests --output-on-failure
+```
+
 ## Contributing
 
 Bug reports and pull requests are welcome. When reporting a mod that does not load, please include its name and version, the game log and your operating system.
