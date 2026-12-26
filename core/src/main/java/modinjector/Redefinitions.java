@@ -1,8 +1,11 @@
 package modinjector;
 
+import java.lang.invoke.MethodHandle;
+import java.lang.reflect.Field;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 import static modinjector.Natives.loadedBytes;
 import static modinjector.Natives.redefineClasses;
@@ -13,6 +16,8 @@ public final class Redefinitions {
 
 	/** Each rebuild stops the game, so they are collected here while a mod is loading and applied with one call. */
 	private static volatile Map<Class<?>, byte[]> pending;
+	/** Static fields that get null together with the new versions of classes -> their setters. */
+	private static final Map<Field, MethodHandle> cleared = new ConcurrentHashMap<>();
 
 	/** From now on {@link #redefineClass} only remembers new versions of classes. */
 	static void collect() {
@@ -23,9 +28,24 @@ public final class Redefinitions {
 		return pending != null;
 	}
 
-	/** Drops the collected versions that have not been applied. */
+	/** Whether the code runs because a mod is loading, and not because the game has called it meanwhile. */
+	static boolean isLoadingHere() {
+		return isCollecting() && Thread.holdsLock(Environment.class);
+	}
+
+	static void clearLater(Field field, MethodHandle setter) {
+		cleared.put(field, setter);
+	}
+
+	/** Cancels {@link #clearLater}: the field has got another value. */
+	static void keep(Field field) {
+		cleared.remove(field);
+	}
+
+	/** Drops everything collected that has not been applied. */
 	static void discard() {
 		pending = null;
+		cleared.clear();
 	}
 
 	public static byte[] classBytes(Class<?> clazz) {
@@ -39,9 +59,10 @@ public final class Redefinitions {
 		else redefine(Collections.singletonMap(clazz, bytes));
 	}
 
-	public static void applyRedefinitions() {
+	public static void applyRedefinitions() throws Throwable {
 		Map<Class<?>, byte[]> changes = pending;
 		if (!changes.isEmpty()) redefine(changes);
+		for (MethodHandle setter : cleared.values()) setter.invoke((Object) null);
 		pending = null;
 	}
 

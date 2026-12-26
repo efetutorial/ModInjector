@@ -76,6 +76,26 @@ public final class FinalFields {
 		Field field = findField(owner, name);
 		if (field == null) throw new NoSuchFieldException(owner.getName() + "." + name);
 		field.setAccessible(true);
+		MethodHandle setter = setter(lookup, owner, field);
+		boolean canBeCleared = Modifier.isStatic(field.getModifiers()) && !field.getType().isPrimitive();
+		if (!canBeCleared || !Redefinitions.isLoadingHere()) return setter;
+
+		MethodType writeType = MethodType.methodType(void.class, Field.class, MethodHandle.class, Object.class);
+		MethodHandle write = MethodHandles.lookup().findStatic(FinalFields.class, "writeStatic", writeType);
+		return MethodHandles.insertArguments(write, 0, field, setter).asType(setter.type());
+	}
+
+	/** A mod that does not need the old value anymore writes null, but the old code of the game still reads the field. */
+	private static void writeStatic(Field field, MethodHandle setter, Object value) throws Throwable {
+		if (value == null && Redefinitions.isLoadingHere()) {
+			Redefinitions.clearLater(field, setter);
+		} else {
+			Redefinitions.keep(field);
+			setter.invoke(value);
+		}
+	}
+
+	private static MethodHandle setter(MethodHandles.Lookup lookup, Class<?> owner, Field field) throws ReflectiveOperationException {
 		if (!isConstant(field)) return lookup.unreflectSetter(field);
 
 		if (openFields(Collections.singletonList(field))) return trusted.unreflectSetter(freshField(field));
