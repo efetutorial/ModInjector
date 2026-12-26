@@ -42,11 +42,11 @@ import static modinjector.State.renamed;
 
 public final class Linker {
 
-	public static final Map<String, Map<Object, Object>> proxies = new HashMap<>();
-	public static final Map<Object, Object> proxyOwners = new MapMaker().weakKeys().makeMap();
+	private static final Map<String, Map<Object, Object>> proxies = new HashMap<>();
+	private static final Map<Object, Object> proxyOwners = new MapMaker().weakKeys().makeMap();
 	/** targetClass -> methods called through a wrapper, in the form (Object self, Object[] args)Object. */
-	public static final Map<String, Map<Method, MethodHandle>> addedMethods = new ConcurrentHashMap<>();
-	public static final Object[] NO_ARGUMENTS = {};
+	static final Map<String, Map<Method, MethodHandle>> addedMethods = new ConcurrentHashMap<>();
+	private static final Object[] NO_ARGUMENTS = {};
 
 	/** Bootstrap of a switch that contains an added interface. */
 	public static CallSite typeSwitch(MethodHandles.Lookup lookup, String name, MethodType type, Object... labels) throws Throwable {

@@ -12,7 +12,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class ModResources extends URLStreamHandler {
 
 	/** All files of mods: Mixin reads classes and the refmap from here, and mods read their own resources. */
-	public static final Map<String, byte[]> modResources = new ConcurrentHashMap<>();
+	static final Map<String, byte[]> modResources = new ConcurrentHashMap<>();
 
 	@Override
 	protected URLConnection openConnection(URL url) {

@@ -48,14 +48,14 @@ import static modinjector.State.renamed;
 public final class MethodOverrides {
 
 	/** name + desc of JDK methods overridden by mixins. */
-	public static final Map<String, String> virtualOverrides = new ConcurrentHashMap<>();
+	static final Map<String, String> virtualOverrides = new ConcurrentHashMap<>();
 	/** owner.name + desc -> the class with the original body of a method that has got a jump to an override. */
-	public static final Map<String, Class<?>> originals = new ConcurrentHashMap<>();
+	static final Map<String, Class<?>> originals = new ConcurrentHashMap<>();
 	/** targetClass.name + desc of inherited methods overridden by mixins. */
-	public static final Set<String> overrides = ConcurrentHashMap.newKeySet();
+	static final Set<String> overrides = ConcurrentHashMap.newKeySet();
 	/** Overrides of methods that can't be overridden normally. */
-	public static final List<ForcedOverride> forcedOverrides = new ArrayList<>();
-	public static final String OVERRIDE = "$override";
+	static final List<ForcedOverride> forcedOverrides = new ArrayList<>();
+	private static final String OVERRIDE = "$override";
 
 	/** A class of the mod (child) overrides a method of a game class (owner). */
 	public static final class ForcedOverride {

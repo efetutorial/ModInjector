@@ -29,6 +29,7 @@ import static modinjector.AccessWideners.opened;
 import static modinjector.AddedFields.addedDefaults;
 import static modinjector.AddedFields.initializers;
 import static modinjector.BridgeInstaller.createBridge;
+import static modinjector.BridgeInstaller.patchesApplied;
 import static modinjector.ClassTools.depth;
 import static modinjector.ClassTools.loadClasses;
 import static modinjector.ClassTools.readClass;
@@ -105,6 +106,7 @@ public final class Injector {
 				EventReplay events = new EventReplay();
 				boolean hasNewEntries = register(mods); // mixins are enabled last, otherwise the game would call them before the mod is ready
 				applyRedefinitions();
+			patchesApplied();
 				for (Class<?> target : changed) expose(target);
 				events.run();
 				ResourceReload.run(mods, hasNewEntries);

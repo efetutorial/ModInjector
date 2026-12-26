@@ -11,7 +11,7 @@ public final class Redefinitions {
 	// HOOKS
 
 	/** Each rebuild stops the game, so they are collected here while a mod is loading and applied with one call. */
-	public static volatile Map<Class<?>, byte[]> pending = null;
+	static volatile Map<Class<?>, byte[]> pending = null;
 
 	public static byte[] classBytes(Class<?> clazz) {
 		Map<Class<?>, byte[]> changes = pending;

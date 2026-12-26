@@ -38,11 +38,11 @@ import static modinjector.State.trusted;
 public final class FinalFields {
 
 	/** Outer class -> (value -> {owner, name, desc}) of constants inlined by javac. */
-	public static final Map<String, Map<Object, String[]>> constants = new ConcurrentHashMap<>();
+	static final Map<String, Map<Object, String[]>> constants = new ConcurrentHashMap<>();
 	/** Fields that are not final anymore: owner -> names. */
-	public static final Map<String, Set<String>> openedFields = new ConcurrentHashMap<>();
+	static final Map<String, Set<String>> openedFields = new ConcurrentHashMap<>();
 	/** Fields of other classes that the mod writes to: {owner, name}. */
-	public static final Set<List<String>> written = ConcurrentHashMap.newKeySet();
+	static final Set<List<String>> written = ConcurrentHashMap.newKeySet();
 
 	public static Field findField(Class<?> owner, String name) {
 		for (Class<?> c : supertypes(owner, new LinkedHashSet<>())) for (Field f : c.getDeclaredFields()) if (f.getName().equals(name)) return f;

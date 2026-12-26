@@ -42,12 +42,12 @@ import static modinjector.State.trusted;
 public final class ReflectionPatcher {
 
 	/** targetClass -> added members for reflection: Field[], Method[], Class[]. */
-	public static final Map<Class<?>, Object[]> members = new ConcurrentHashMap<>();
-	public static final Map<Class<?>, Object> exposed = new ConcurrentHashMap<>();
+	static final Map<Class<?>, Object[]> members = new ConcurrentHashMap<>();
+	static final Map<Class<?>, Object> exposed = new ConcurrentHashMap<>();
 	/** targetClass -> the class where new members are really declared: the JVM finds a Field or a Method by its number in their class. */
-	public static final Map<String, Class<?>> memberHolders = new ConcurrentHashMap<>();
+	static final Map<String, Class<?>> memberHolders = new ConcurrentHashMap<>();
 	/** Alternating: a class from {@link #memberHolders} (previous ones too), its targetClass. The last added ones come first. */
-	public static final List<Class<?>> holderHistory = new CopyOnWriteArrayList<>();
+	static final List<Class<?>> holderHistory = new CopyOnWriteArrayList<>();
 
 	public static Object unreflectAdded(Object request, Object member) {
 		try {

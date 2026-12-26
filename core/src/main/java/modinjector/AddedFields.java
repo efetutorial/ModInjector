@@ -26,17 +26,18 @@ import static modinjector.FieldStorage.values;
 
 public final class AddedFields {
 
-	/** Fields added by mixins: owner.name -> default value. The values themselves are in {@link FieldStorage}. */
-	public static final Map<String, Object> addedDefaults = new ConcurrentHashMap<>();
 	/** A method that sets initial values of new fields: (Object self)void. */
 	public record Initializer(String name, MethodHandle handle) {}
 
+	/** Fields added by mixins: owner.name -> default value. The values themselves are in {@link FieldStorage}. */
+	static final Map<String, Object> addedDefaults = new ConcurrentHashMap<>();
 	/** targetClass -> initializers of new fields. */
-	public static final Map<String, List<Initializer>> initializers = new ConcurrentHashMap<>();
+	static final Map<String, List<Initializer>> initializers = new ConcurrentHashMap<>();
 	/** Initial value of the cell of a new field, see {@link #getCell}. */
-	public static final Map<String, Object> cells = new ConcurrentHashMap<>();
-	public static final Set<String> volatileFields = ConcurrentHashMap.newKeySet();
-	public static final Map<String, Class<?>> updaters = new ConcurrentHashMap<>();
+	private static final Map<String, Object> cells = new ConcurrentHashMap<>();
+	static final Set<String> volatileFields = ConcurrentHashMap.newKeySet();
+	private static final Map<String, Class<?>> updaters = new ConcurrentHashMap<>();
+
 	public static MethodHandle linkAddedField(MethodType type, int opcode, Class<?> owner, String key) throws ReflectiveOperationException {
 		boolean isGet = opcode == Opcodes.GETFIELD || opcode == Opcodes.GETSTATIC, isVolatile = volatileFields.contains(key);
 		Object template = template(key, isGet ? type.returnType() : type.lastParameterType());

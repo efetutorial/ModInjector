@@ -32,9 +32,9 @@ import static modinjector.State.renamed;
 public final class AccessWideners {
 
 	/** Members of an access widener whose classes are already loaded: name + desc (owner + name + desc for constructors). */
-	public static final Set<String> widened = ConcurrentHashMap.newKeySet();
+	static final Set<String> widened = ConcurrentHashMap.newKeySet();
 	/** Loaded final classes that the mod extends. */
-	public static final Set<String> opened = new LinkedHashSet<>();
+	static final Set<String> opened = new LinkedHashSet<>();
 
 	/**
 	 * Fabric itself widens the classes that are not loaded yet. Access of the loaded ones can't be changed anymore,

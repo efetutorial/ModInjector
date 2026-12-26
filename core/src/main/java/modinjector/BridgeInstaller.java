@@ -56,7 +56,9 @@ import static modinjector.State.trusted;
 public final class BridgeInstaller {
 
 	/** A class in java.lang through which the changed code of the JDK and Minecraft gets here, see {@link #createBridge}. */
-	public static String bridge;
+	static String bridge;
+	/** Whether the JVM already has the patched classes of the JDK. A mod that failed only prepares them. */
+	private static boolean isJdkPatched;
 
 	public static void defineBridge() throws Throwable {
 		String name = "java/lang/RuntimeFabricMod_" + System.currentTimeMillis();
@@ -94,11 +96,10 @@ public final class BridgeInstaller {
 		clazz.getField("bridgeInterfaces").set(null, Bridge.bridgeInterfaces);
 		if (memberHolders.isEmpty()) return;
 
-		boolean isPatched = clazz.getField("bridgeUnreflect").get(null) != null;
 		BiFunction<Object, Object, Object> unreflect = ReflectionPatcher::unreflectAdded;
 		clazz.getField("bridgeUnreflect").set(null, unreflect);
 		clazz.getField("bridgeHolders").set(null, holderHistory.toArray(new Class<?>[0]));
-		if (isPatched) return;
+		if (isJdkPatched) return;
 
 		Consumer<MethodNode> patchMember = BridgeInstaller::patchConstantPool;
 		patchJdk(Field.class, patchMember.andThen(BridgeInstaller::patchDeclaringClass));
@@ -109,6 +110,11 @@ public final class BridgeInstaller {
 			patchJdk(Class.forName("java.util.concurrent.atomic.Atomic" + type + "FieldUpdater"), m -> patchUpdater(m, type));
 		}
 		patchJdk(Class.forName("sun.misc.Unsafe"), BridgeInstaller::patchUnsafe);
+	}
+
+	/** Called when everything that {@link #createBridge} prepared is applied. */
+	static void patchesApplied() {
+		isJdkPatched = !memberHolders.isEmpty();
 	}
 
 	/** Annotations are read from the constant pool of the class that really has the member. */

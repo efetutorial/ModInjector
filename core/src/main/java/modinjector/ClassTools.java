@@ -19,7 +19,7 @@ import static modinjector.State.trusted;
 
 public final class ClassTools {
 
-	public static boolean printDebugClasses = false;
+	static boolean printDebugClasses = false;
 
 	/** Defines classes in Knot. A class that is already loaded (like an inner class of a mixin of the previous mod) stays as it is. */
 	public static void loadClasses(byte[][] classes, Consumer<Class<?>> loadedCallback) throws Exception {

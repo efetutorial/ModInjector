@@ -47,7 +47,7 @@ public final class GameRewriter {
 	/** The major version of a class file, the upper half of ClassNode.version is the minor one. */
 	private static final int MAJOR_VERSION_MASK = 0xFFFF;
 
-	public static final Map<String, String> CLASS_CHECKS = new HashMap<>();
+	private static final Map<String, String> CLASS_CHECKS = new HashMap<>();
 
 	/**
 	 * Called from native code when a class is loaded or rebuilt if it may contain changed things: added interfaces,

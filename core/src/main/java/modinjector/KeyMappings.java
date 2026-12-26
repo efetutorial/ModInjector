@@ -19,7 +19,7 @@ import static modinjector.Natives.setField;
 
 public final class KeyMappings {
 
-	public static final String KEYS = "net/fabricmc/fabric/api/client/keymapping/v1/KeyMappingHelper";
+	private static final String KEYS = "net/fabricmc/fabric/api/client/keymapping/v1/KeyMappingHelper";
 
 	public static void redirectKeys(ClassNode node) {
 		for (MethodNode method : node.methods) {

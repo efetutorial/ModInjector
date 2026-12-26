@@ -82,11 +82,11 @@ import static modinjector.State.renamed;
 public final class MixinApplier {
 
 	/** targetClass -> static block after mixins were applied last time: its tail has already been executed. */
-	public static final Map<String, MethodNode> appliedInitializers = new HashMap<>();
+	static final Map<String, MethodNode> appliedInitializers = new HashMap<>();
 	// ACCESS
 
-	public static final String INITIALIZER = "initializer$tail";
-	public static final String FIELDS_INITIALIZER = "initializer$fields$";
+	private static final String INITIALIZER = "initializer$tail";
+	private static final String FIELDS_INITIALIZER = "initializer$fields$";
 
 	/**
 	 * RedefineClasses can't change the schema of a class, so everything added by our mixins
