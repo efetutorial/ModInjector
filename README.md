@@ -13,12 +13,12 @@ ModInjector turns an ordinary Fabric mod into a native library. Load the library
 - **Mixins on loaded classes.** Injections, overwrites, accessors, new fields, methods and interfaces, including MixinExtras.
 - **Access wideners**, even for final and sealed classes.
 - **New content.** Blocks, items, block entities, menus and other registry entries, with their recipes, tags and models.
-- **Missed events.** Listeners of Fabric API get the game start, world join and command registration that happened before the mod was loaded.
+- **Missed events.** Listeners of Fabric API get the game start, world join and command registration that happened before the mod was loaded. Mixins get the end of the constructor of Minecraft.
 - **Complete mod format.** Entrypoints, nested jars, language adapters, mixin plugins, resources and data packs.
 - **Key bindings** from Fabric API, which keep the chosen keys between sessions.
 - **Short pauses.** Loading usually causes a few hitches of 50 - 120 ms, or up to about 400 ms for mods with new models. After that the game runs at its normal speed.
 - **Several mods at once.** Load them one after another in the same session.
-- **Safe failures.** If a mod can't be applied, the changes are rolled back and the game continues.
+- **Safe failures.** If a mod can't be applied or its entrypoint fails, the changes are rolled back and the game continues.
 
 ## Requirements
 
