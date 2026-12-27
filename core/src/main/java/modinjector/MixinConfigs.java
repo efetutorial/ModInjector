@@ -39,6 +39,7 @@ import static modinjector.ClassTools.newName;
 import static modinjector.ClassTools.printDebugClasses;
 import static modinjector.ClassTools.readClass;
 import static modinjector.ClassTools.supertypes;
+import static modinjector.Game.invoke;
 import static modinjector.MethodOverrides.overrideInherited;
 import static modinjector.MixinApplier.delegate;
 import static modinjector.MixinApplier.postApply;
@@ -141,8 +142,9 @@ public final class MixinConfigs {
 		@SuppressWarnings("unchecked")
 		List<Object> pendingConfigs = (List<Object>) pendingField.get(processor);
 
+		Map<String, Object> handles = new HashMap<>();
 		for (Map.Entry<String, ConfigFile> config : configs.entrySet()) {
-			Object mixinConfig = registerConfig(config.getKey(), config.getValue().content(), config.getValue().modId());
+			Object mixinConfig = registerConfig(config.getKey(), config.getValue(), handles);
 			if (mixinConfig != null) pendingConfigs.add(mixinConfig);
 		}
 
@@ -166,8 +168,10 @@ public final class MixinConfigs {
 		}
 	}
 
-	public static Object registerConfig(String name, String content, String modId) throws Exception {
-		JsonObject json = new Gson().fromJson(content, JsonObject.class);
+	/** @param handles - registered configs by name: parents of this one are there, and it gets there too */
+	private static Object registerConfig(String name, ConfigFile file, Map<String, Object> handles) throws Exception {
+		String modId = file.modId();
+		JsonObject json = new Gson().fromJson(file.content(), JsonObject.class);
 		json.addProperty("required", false);
 		Class<?> mixinConfigClazz = Class.forName("org.spongepowered.asm.mixin.transformer.MixinConfig");
 		// Mixin has its own version of Gson that reads everything in a different way.
@@ -178,9 +182,10 @@ public final class MixinConfigs {
 				IMixinService.class, String.class, MixinEnvironment.class, IMixinConfigSource.class);
 		onLoad.setAccessible(true);
 		String uniqueName = newName(modId) + "_" + name;
-		ModResources.add(uniqueName, content.getBytes(StandardCharsets.UTF_8)); // MixinExtras reads the config again on its own
+		ModResources.add(uniqueName, file.content().getBytes(StandardCharsets.UTF_8)); // MixinExtras reads the config again on its own
 		MixinEnvironment environment = MixinEnvironment.getDefaultEnvironment();
-		if (!(boolean) onLoad.invoke(mixinConfig, MixinService.getService(), uniqueName, environment, (IMixinConfigSource) null)) {
+		if (!(boolean) onLoad.invoke(mixinConfig, MixinService.getService(), uniqueName, environment, (IMixinConfigSource) null)
+				|| file.parent() != null && !(boolean) invoke(mixinConfig, "assignParent", handles.get(file.parent()))) {
 			System.out.println("[Injector] Mixin rejected config " + name + " of " + modId);
 			return null;
 		}
@@ -198,7 +203,9 @@ public final class MixinConfigs {
 		getHandleMethod.setAccessible(true);
 		Method registerConfiguration = Mixins.class.getDeclaredMethod("registerConfiguration", Config.class);
 		registerConfiguration.setAccessible(true);
-		registerConfiguration.invoke(null, getHandleMethod.invoke(mixinConfig));
+		Object handle = getHandleMethod.invoke(mixinConfig);
+		registerConfiguration.invoke(null, handle);
+		handles.put(name, handle);
 		return mixinConfig;
 	}
 }
