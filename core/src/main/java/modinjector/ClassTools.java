@@ -41,7 +41,7 @@ public final class ClassTools {
 					System.out.println("[Injector] Skipped " + name + ", it needs " + cause.getMessage());
 					continue;
 				}
-				boolean isDuplicate = cause instanceof LinkageError && String.valueOf(cause.getMessage()).contains("duplicate class definition");
+				boolean isDuplicate = cause instanceof LinkageError && String.valueOf(cause.getMessage()).contains("attempted duplicate");
 				if (!isDuplicate) throw new Exception("Can't load " + name, cause);
 				clazz = findClass(name);
 			}
