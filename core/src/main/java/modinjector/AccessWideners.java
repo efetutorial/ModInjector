@@ -1,6 +1,7 @@
 package modinjector;
 
 import java.lang.reflect.Constructor;
+import java.lang.reflect.Member;
 import java.lang.reflect.Modifier;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
@@ -8,6 +9,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Stream;
 
 import net.fabricmc.loader.impl.FabricLoaderImpl;
 import net.fabricmc.loader.impl.launch.FabricLauncherBase;
@@ -30,11 +32,40 @@ public final class AccessWideners {
 
 	/** Members of an access widener whose classes are already loaded: name + desc (owner + name + desc for constructors). */
 	private static final Set<String> widened = ConcurrentHashMap.newKeySet();
+	/** Those of them that even subclasses can't use, owner + "." + name + desc. */
+	private static final Set<String> hidden = ConcurrentHashMap.newKeySet();
 	/** Loaded final classes that mods extend. They stay open even if the mod fails to load. */
 	private static final Set<String> opened = new LinkedHashSet<>();
 
 	static boolean isWidened(String owner, String name, String desc) {
 		return widened.contains(memberKey(owner, name, desc));
+	}
+
+	/** Whether a class of a mod inherits a widened member that the JVM still hides from it. */
+	static boolean inheritsHidden(String owner, String name, String desc) {
+		if (!isWidened(owner, name, desc)) return false;
+		String parent = owner;
+		for (ClassNode node; (node = ModClasses.get(parent)) != null; parent = node.superName) {
+			if (node.methods.stream().anyMatch(method -> method.name.equals(name) && method.desc.equals(desc))) return false;
+			if (node.fields.stream().anyMatch(field -> field.name.equals(name) && field.desc.equals(desc))) return false;
+		}
+		try {
+			return hiddenOwner(findClass(parent), name, desc) != null;
+		} catch (ClassNotFoundException e) {
+			return false; // it extends a class of a mod that is not installed and will not be loaded
+		}
+	}
+
+	/** The class or its parent where the member is hidden, null if it is not. */
+	static Class<?> hiddenOwner(Class<?> clazz, String name, String desc) {
+		for (Class<?> parent = clazz; parent != null; parent = parent.getSuperclass()) {
+			if (hidden.contains(hiddenKey(parent, name, desc))) return parent;
+		}
+		return null;
+	}
+
+	private static String hiddenKey(Class<?> owner, String name, String desc) {
+		return Type.getInternalName(owner) + "." + name + desc;
 	}
 
 	static boolean hasOpened() {
@@ -92,6 +123,7 @@ public final class AccessWideners {
 		if (entry.name != null) widened.add(memberKey(entry.owner, entry.name, entry.desc));
 
 		Class<?> owner = findClass(entry.owner);
+		if (entry.name != null && isHidden(owner, entry)) hidden.add(hiddenKey(owner, entry.name, entry.desc));
 		List<ClassNode> children = ModClasses.all().stream().filter(node -> node.superName.equals(entry.owner)).toList();
 		if (entry.isConstructor() && !children.isEmpty()) openPrivateConstructor(owner, entry);
 
@@ -101,6 +133,14 @@ public final class AccessWideners {
 		if (!isAccessible(owner)) TypeNames.erase(entry.owner, accessibleSuper(owner));
 		String ownerPackage = entry.owner.substring(0, entry.owner.lastIndexOf('/') + 1);
 		for (ClassNode child : children) TypeNames.rename(child.name, ownerPackage + child.name.replace('/', '_'));
+	}
+
+	private static boolean isHidden(Class<?> owner, Entry entry) {
+		Stream<Member> members = entry.desc.startsWith("(")
+				? Arrays.stream(owner.getDeclaredMethods()).filter(method -> Type.getMethodDescriptor(method).equals(entry.desc)).map(Member.class::cast)
+				: Arrays.stream(owner.getDeclaredFields()).filter(field -> Type.getDescriptor(field.getType()).equals(entry.desc)).map(Member.class::cast);
+		return members.filter(member -> member.getName().equals(entry.name))
+				.anyMatch(member -> Modifier.isPrivate(member.getModifiers()) || isPackagePrivate(member.getModifiers()));
 	}
 
 	private static boolean isPackagePrivate(int modifiers) {

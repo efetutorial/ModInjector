@@ -25,6 +25,7 @@ import org.objectweb.asm.Type;
 import org.objectweb.asm.commons.SimpleRemapper;
 
 import static modinjector.AddedFields.linkAddedField;
+import static modinjector.AccessWideners.hiddenOwner;
 import static modinjector.ClassTools.findClass;
 import static modinjector.ClassTools.supertypes;
 import static modinjector.MixinApplier.handlersOf;
@@ -80,6 +81,8 @@ public final class Linker {
 		Class<?> clazz = findClass(owner);
 		if (opcode < 0) return new ConstantCallSite(linkAddedField(type, -opcode, clazz, owner + "." + name));
 
+		Class<?> hiddenOwner = hiddenOwner(clazz, name, desc);
+		if (hiddenOwner != null) clazz = hiddenOwner;
 		MethodHandle handle = switch (opcode) {
 			case Opcodes.GETFIELD, Opcodes.GETSTATIC, Opcodes.PUTFIELD, Opcodes.PUTSTATIC -> linkField(opcode, clazz, name, desc);
 			case Opcodes.CHECKCAST, Opcodes.INSTANCEOF, Opcodes.ANEWARRAY, Opcodes.LDC -> linkType(opcode, clazz);
