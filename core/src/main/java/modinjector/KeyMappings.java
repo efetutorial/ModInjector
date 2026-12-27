@@ -3,6 +3,7 @@ package modinjector;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.List;
+import java.util.Map;
 
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
@@ -15,6 +16,9 @@ import org.objectweb.asm.tree.TypeInsnNode;
 
 import static modinjector.Assets.call;
 import static modinjector.ClassTools.findClass;
+import static modinjector.EventReplay.attempt;
+import static modinjector.Game.get;
+import static modinjector.Game.invoke;
 import static modinjector.Natives.setField;
 
 public final class KeyMappings {
@@ -56,9 +60,16 @@ public final class KeyMappings {
 					if (m.getName().equals("fabric_setContext")) m.invoke(key, context);
 				}
 			}
-			known.add(key);
 			Field all = options.getClass().getField("keyMappings");
-			setField(all, options, registry.getMethod("process", all.getType()).invoke(null, all.get(options)));
+			Object before = all.get(options);
+			Rollback.add(() -> attempt(() -> {
+				known.remove(key);
+				((Map<?, ?>) get(keyClass, "ALL")).remove(name);
+				setField(all, options, before);
+				invoke(keyClass, "resetMapping");
+			}));
+			known.add(key);
+			setField(all, options, registry.getMethod("process", all.getType()).invoke(null, before));
 			SavedKeys.add(name, key);
 			return key;
 		}

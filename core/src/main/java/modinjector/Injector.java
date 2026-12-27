@@ -73,6 +73,7 @@ public final class Injector {
 				if (!isStarted) start();
 				collect();
 				rollback = snapshot();
+				Rollback.add(Listeners.snapshot());
 
 				Map<ModCandidateImpl, Map<String, byte[]>> mods = new LinkedHashMap<>();
 				readMod(jar, "injected mod", mods);

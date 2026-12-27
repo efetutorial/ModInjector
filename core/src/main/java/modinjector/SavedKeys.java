@@ -7,7 +7,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.Properties;
-import java.util.concurrent.ConcurrentHashMap;
 
 import net.fabricmc.loader.impl.FabricLoaderImpl;
 
@@ -17,7 +16,7 @@ import static modinjector.Game.invoke;
 /** options.txt forgets keys of mods that are not loaded at startup, so they are kept in a separate file. */
 public final class SavedKeys {
 
-	private static final Map<String, Object> keys = new ConcurrentHashMap<>();
+	private static final Map<String, Object> keys = Rollback.map();
 	private static Properties saved;
 
 	/** Milliseconds between checks for changed buttons. */

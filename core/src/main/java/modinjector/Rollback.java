@@ -39,7 +39,7 @@ final class Rollback {
 
 	/** What else has to be done if the mod that is loading now fails. */
 	static void add(Runnable action) {
-		undo.add(action);
+		undo.add(0, action); // the last change is undone first
 	}
 
 	/** The returned action restores everything as it is now, together with the given collections of Fabric Loader and Mixin. */
