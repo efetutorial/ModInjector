@@ -1,6 +1,7 @@
 package modinjector;
 
 import java.io.ByteArrayInputStream;
+import java.io.FileNotFoundException;
 import java.io.InputStream;
 import java.net.URL;
 import java.net.URLConnection;
@@ -25,10 +26,11 @@ public final class ModResources extends URLStreamHandler {
 	}
 
 	@Override
-	protected URLConnection openConnection(URL url) {
+	protected URLConnection openConnection(URL url) throws FileNotFoundException {
 		String path = url.getPath();
 		byte[] data = modResources.get(path.startsWith("/") ? path.substring(1) : path);
-		return data == null ? null : new MemoryConnection(url, data);
+		if (data == null) throw new FileNotFoundException(path);
+		return new MemoryConnection(url, data);
 	}
 
 	private static final class MemoryConnection extends URLConnection {
