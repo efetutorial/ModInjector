@@ -333,6 +333,6 @@ public final class CodeRedirector {
 		if (opcode == Opcodes.PUTFIELD || opcode == Opcodes.PUTSTATIC) addWritten(owner, name);
 		Handle bootstrap = new Handle(Opcodes.H_INVOKESTATIC, Type.getInternalName(Linker.class), "link",
 				LINK_DESC, false);
-		return new InvokeDynamicInsnNode("link", type, bootstrap, opcode, owner, name, desc, caller == null ? owner : caller);
+		return new InvokeDynamicInsnNode("link", type, bootstrap, opcode, owner, name, desc, caller);
 	}
 }

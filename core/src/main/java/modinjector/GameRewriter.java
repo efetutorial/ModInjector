@@ -3,12 +3,10 @@ package modinjector;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 
-import modinjector.FinalFields.Constant;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Handle;
@@ -20,7 +18,6 @@ import org.objectweb.asm.tree.FieldInsnNode;
 import org.objectweb.asm.tree.FieldNode;
 import org.objectweb.asm.tree.InsnList;
 import org.objectweb.asm.tree.InsnNode;
-import org.objectweb.asm.tree.IntInsnNode;
 import org.objectweb.asm.tree.InvokeDynamicInsnNode;
 import org.objectweb.asm.tree.JumpInsnNode;
 import org.objectweb.asm.tree.LdcInsnNode;
@@ -34,8 +31,6 @@ import static modinjector.BridgeInstaller.bridge;
 import static modinjector.CodeRedirector.dynamicCall;
 import static modinjector.AddedInterfaces.isConvertible;
 import static modinjector.ClassTools.supportsDynamicCalls;
-import static modinjector.FinalFields.constantOwners;
-import static modinjector.FinalFields.constantsFor;
 import static modinjector.FinalFields.openedFields;
 import static modinjector.MethodOverrides.overriddenJdkNames;
 import static modinjector.MethodOverrides.overridesJdk;
@@ -66,17 +61,12 @@ public final class GameRewriter {
 		reader.accept(node, 0);
 		if (!supportsDynamicCalls(node)) return null;
 
-		Map<Object, Constant> inlined = new HashMap<>(constantsFor(node.name));
-		for (FieldNode f : node.fields) { // the value may belong to another constant of this class
-			if (inlined.containsKey(f.value) && !inlined.get(f.value).name().equals(f.name)) inlined.remove(f.value);
-		}
-
 		boolean seesInjection = ClassLoader.getPlatformClassLoader().getResource(node.name + ".class") == null; // classes of the JDK don't
 		boolean isChanged = isGuarded | removeFinal(node);
 		for (MethodNode method : node.methods) {
 			if (AddedInterfaces.hasWrapped()) isChanged |= redirectTypeChecks(method, bridge(), seesInjection);
 			boolean hasCasts = convertCasts(method);
-			isChanged |= hasCasts | (seesInjection && redirectAccesses(node, method, inlined));
+			isChanged |= hasCasts | (seesInjection && redirectSuperCalls(node, method));
 			if (hasCasts || isGuarded) unwrapObjects(method, bridge());
 		}
 		if (!isChanged) return null;
@@ -113,25 +103,15 @@ public final class GameRewriter {
 		return isChanged;
 	}
 
-	/** Redirects super calls of overridden JDK methods and reads the constants that javac has inlined. */
-	private static boolean redirectAccesses(ClassNode node, MethodNode method, Map<Object, Constant> inlined) {
+	/** Redirects super calls of overridden JDK methods. */
+	private static boolean redirectSuperCalls(ClassNode node, MethodNode method) {
 		boolean isChanged = false;
 		for (AbstractInsnNode insn : method.instructions.toArray()) {
-			Object value = inlined.isEmpty() ? null : constant(insn);
-			AbstractInsnNode replacement;
-			if (insn.getOpcode() == Opcodes.INVOKESPECIAL) {
-				MethodInsnNode call = (MethodInsnNode) insn;
-				if (!call.owner.equals(node.superName) || !overridesJdk(call.name, call.desc)) continue;
-				String type = "(L" + node.name + ";" + call.desc.substring(1);
-				replacement = dynamicCall(type, Opcodes.INVOKESPECIAL, call.owner, call.name, call.desc, node.name);
-			} else if (value != null && inlined.containsKey(value)) {
-				Constant field = inlined.get(value);
-				String type = "()" + (value instanceof Integer ? "I" : field.desc());
-				replacement = dynamicCall(type, Opcodes.GETSTATIC, field.owner(), field.name(), field.desc(), null);
-			} else {
-				continue;
-			}
-			method.instructions.set(insn, replacement);
+			if (insn.getOpcode() != Opcodes.INVOKESPECIAL) continue;
+			MethodInsnNode call = (MethodInsnNode) insn;
+			if (!call.owner.equals(node.superName) || !overridesJdk(call.name, call.desc)) continue;
+			String type = "(L" + node.name + ";" + call.desc.substring(1);
+			method.instructions.set(call, dynamicCall(type, Opcodes.INVOKESPECIAL, call.owner, call.name, call.desc, node.name));
 			isChanged = true;
 		}
 		return isChanged;
@@ -276,7 +256,7 @@ public final class GameRewriter {
 
 	/** A quick check of the constant pool that avoids parsing every loaded class. */
 	public static boolean needsRewrite(ClassReader reader) {
-		if (!openedFields(reader.getClassName()).isEmpty() || !constantsFor(reader.getClassName()).isEmpty()) return true;
+		if (!openedFields(reader.getClassName()).isEmpty()) return true;
 		char[] buffer = new char[reader.getMaxStringLength()];
 		for (int i = 1; i < reader.getItemCount(); i++) {
 			int item = reader.getItem(i);
@@ -296,15 +276,9 @@ public final class GameRewriter {
 		return false;
 	}
 
-	public static Object constant(AbstractInsnNode insn) {
-		if (insn instanceof LdcInsnNode ldc) return ldc.cst;
-		boolean isNumber = insn.getOpcode() == Opcodes.BIPUSH || insn.getOpcode() == Opcodes.SIPUSH;
-		return isNumber && insn instanceof IntInsnNode number ? number.operand : null;
-	}
-
 	/** Classes that have to go through {@link #rewrite}. */
 	public static void watchChangedClasses() {
-		Set<String> names = new LinkedHashSet<>(constantOwners());
+		Set<String> names = new LinkedHashSet<>();
 		AddedInterfaces.wrapped().forEach((itf, owners) -> {
 			names.add(itf);
 			names.addAll(owners);

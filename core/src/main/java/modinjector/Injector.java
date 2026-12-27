@@ -30,7 +30,6 @@ import static modinjector.ClassTools.loadClasses;
 import static modinjector.ClassTools.readClass;
 import static modinjector.ClassTools.supertypes;
 import static modinjector.CodeRedirector.patchModClass;
-import static modinjector.FinalFields.constantOwners;
 import static modinjector.FinalFields.openWrittenFields;
 import static modinjector.Game.field;
 import static modinjector.Game.get;
@@ -172,7 +171,7 @@ public final class Injector {
 		applyForcedOverrides(changed);
 		createBridge();
 		openWrittenFields();
-		if (AddedInterfaces.hasWrapped() || !overriddenJdkNames().isEmpty() || !constantOwners().isEmpty()) watchChangedClasses();
+		if (AddedInterfaces.hasWrapped() || !overriddenJdkNames().isEmpty()) watchChangedClasses();
 		if (AccessWideners.hasOpened()) deoptimizeReaders(new String[0]);
 		for (Class<?> target : changed) exposeAgain(target);
 		return changed;
