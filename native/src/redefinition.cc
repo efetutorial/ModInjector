@@ -96,7 +96,7 @@ void RetransformMatching(JNIEnv *env, const std::function<bool(jclass, jint, std
 }
 
 // Natives.redefineClasses
-jobjectArray JNICALL RedefineClasses(JNIEnv *env, jclass, jobjectArray targets, jobjectArray contents) {
+void JNICALL RedefineClasses(JNIEnv *env, jclass, jobjectArray targets, jobjectArray contents) {
     const auto count = env->GetArrayLength(targets);
     if (env->GetArrayLength(contents) != count) throw std::invalid_argument("Classes and their bytes must have the same length");
     std::vector<jclass> classes(count);
@@ -111,30 +111,8 @@ jobjectArray JNICALL RedefineClasses(JNIEnv *env, jclass, jobjectArray targets, 
         definitions[i] = {classes[i], (jint) bytes[i].size(), bytes[i].data()};
     }
 
-    jclass stringClass = env->FindClass("java/lang/String");
-    CheckJava(env);
-    jobjectArray errors = env->NewObjectArray(count, stringClass, nullptr);
-    CheckJava(env);
-    if (count == 0) return errors;
-
-    // one bad class rejects the whole batch before the game stops, so halving costs few pauses
-    const auto redefine = [&](this const auto &self, jsize from, jsize size) -> void {
-        const auto error = jvmti->RedefineClasses(size, &definitions[from]);
-        if (error == JVMTI_ERROR_NONE) return;
-        if (size == 1) {
-            LocalRef<jstring> name(env, env->NewStringUTF(ErrorName(error).c_str()));
-            CheckJava(env);
-            env->SetObjectArrayElement(errors, from, name);
-            return;
-        }
-        self(from, size / 2);
-        self(from + size / 2, size - size / 2);
-    };
-    ChangeClasses(env, classes, [&] {
-        redefine(0, count);
-        return JVMTI_ERROR_NONE; // every class has its own error
-    });
-    return errors;
+    const auto error = ChangeClasses(env, classes, [&] { return jvmti->RedefineClasses(count, definitions.data()); });
+    Check(error, "use new versions of the classes, none of them is changed");
 }
 
 // Natives.loadedBytes

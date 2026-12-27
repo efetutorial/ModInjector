@@ -9,8 +9,8 @@ public final class Natives {
 
 	/** Bytecode of a class as it is loaded in the JVM now. Does not stop the game. */
 	public static native byte[] loadedBytes(Class<?> clazz);
-	/** Errors in the order of classes, null - the class is rebuilt. */
-	public static native String[] redefineClasses(Class<?>[] classes, byte[][] bytes);
+	/** Changes all classes at one moment. If the JVM rejects one of them, throws and changes none. */
+	public static native void redefineClasses(Class<?>[] classes, byte[][] bytes);
 	/** Writes to any field, including static final fields and records. */
 	public static native void setField(Field field, Object self, Object value);
 	/** A Lookup without access checks, also for JDK internals. */
