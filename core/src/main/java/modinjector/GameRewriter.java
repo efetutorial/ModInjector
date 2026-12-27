@@ -71,11 +71,12 @@ public final class GameRewriter {
 			if (inlined.containsKey(f.value) && !inlined.get(f.value).name().equals(f.name)) inlined.remove(f.value);
 		}
 
+		boolean seesInjection = ClassLoader.getPlatformClassLoader().getResource(node.name + ".class") == null; // classes of the JDK don't
 		boolean isChanged = isGuarded | removeFinal(node);
 		for (MethodNode method : node.methods) {
-			if (AddedInterfaces.hasWrapped()) isChanged |= redirectTypeChecks(method, bridge(), !node.name.startsWith("java/"));
+			if (AddedInterfaces.hasWrapped()) isChanged |= redirectTypeChecks(method, bridge(), seesInjection);
 			boolean hasCasts = convertCasts(method);
-			isChanged |= hasCasts | redirectAccesses(node, method, inlined);
+			isChanged |= hasCasts | (seesInjection && redirectAccesses(node, method, inlined));
 			if (hasCasts || isGuarded) unwrapObjects(method, bridge());
 		}
 		if (!isChanged) return null;
@@ -220,7 +221,7 @@ public final class GameRewriter {
 		return true;
 	}
 
-	/** @param seesInjection - whether the class can call {@link Linker}: classes of the JDK can't */
+	/** @param seesInjection - whether the class can call {@link Linker} */
 	private static boolean redirectTypeChecks(InvokeDynamicInsnNode indy, String owner, boolean seesInjection) {
 		boolean isChanged = false, mentionsWrapped = false;
 		Object[] args = indy.bsmArgs = indy.bsmArgs.clone(); // the array is shared with copies of the method
