@@ -109,7 +109,10 @@ public final class Injector {
 		patchesApplied();
 		for (Class<?> target : changed) expose(target);
 		Object client = Game.client();
-		if (client != null) ((Executor) client).execute(() -> attempt(() -> ConstructorHooks.run(client, mods)));
+		if (client != null) {
+			((Executor) client).execute(() -> attempt(() -> SoundRestart.run(client, mods.values())));
+			((Executor) client).execute(() -> attempt(() -> ConstructorHooks.run(client, mods)));
+		}
 		events.run();
 		ResourceReload.run(mods, hasNewEntries);
 	}
