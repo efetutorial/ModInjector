@@ -58,33 +58,44 @@ public final class ModReader {
 	}
 
 	public static void readMod(byte[] jar, String name, Map<ModCandidateImpl, Map<String, byte[]>> mods) throws Exception {
+		readMod(jar, name, true, mods);
+	}
+
+	/** @return null if there is nothing to load */
+	private static ModCandidateImpl readMod(byte[] jar, String name, boolean isRoot, Map<ModCandidateImpl, Map<String, byte[]>> mods) throws Exception {
 		FabricLoaderImpl loader = FabricLoaderImpl.INSTANCE;
 		Map<String, byte[]> files = readJar(jar);
 		if (!files.containsKey("fabric.mod.json")) {
 			System.out.println("[Injector] No fabric.mod.json in " + name);
-			return;
+			return null;
 		}
 		LoaderModMetadata metadata = ModMetadataParser.parseMetadata(
 				new ByteArrayInputStream(files.get("fabric.mod.json")), name, Collections.emptyList(),
 				new VersionOverrides(), new DependencyOverrides(loader.getConfigDir()), false
 		);
-		if (!metadata.loadsInEnvironment(loader.getEnvironmentType())) return;
+		if (!metadata.loadsInEnvironment(loader.getEnvironmentType())) return null;
 		if (loader.isModLoaded(metadata.getId()) || mods.keySet().stream().anyMatch(mod -> hasId(mod, metadata.getId()))) {
 			System.out.println("[Injector] " + metadata.getId() + " is already loaded");
-			return;
+			return null;
 		}
 
+		List<ModCandidateImpl> nestedMods = new ArrayList<>();
 		for (NestedJarEntry nested : metadata.getJars()) {
 			byte[] content = files.get(nested.getFile());
-			if (content != null) readMod(content, nested.getFile(), mods);
+			ModCandidateImpl mod = content == null ? null : readMod(content, nested.getFile(), false, mods);
+			if (mod != null) nestedMods.add(mod);
 		}
 		Path path = Files.createTempFile("fabric-" + metadata.getId() + "-", ".jar"); // Fabric reads mod resources only from the disk
 		path.toFile().deleteOnExit();
 		Files.write(path, jar);
 		Constructor<?> constructor = ModCandidateImpl.class.getDeclaredConstructors()[0];
 		constructor.setAccessible(true);
-		Object mod = constructor.newInstance(Collections.singletonList(path), null, -1L, metadata, false, Collections.emptyList());
-		mods.put((ModCandidateImpl) mod, files);
+		List<Path> paths = List.of(path);
+		ModCandidateImpl mod = (ModCandidateImpl) constructor.newInstance(isRoot ? paths : null, isRoot ? null : name, -1L, metadata, false, nestedMods);
+		mod.setPaths(paths);
+		for (ModCandidateImpl nested : nestedMods) nested.getParentMods().add(mod);
+		mods.put(mod, files);
+		return mod;
 	}
 
 	public static void checkDependencies(Set<ModCandidateImpl> mods) {
