@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 import modinjector.CodeRedirector.Target;
 import org.objectweb.asm.ClassWriter;
@@ -72,6 +73,7 @@ public final class MixinApplier {
 	/** targetClass -> the generated class with moved methods. */
 	private static final Map<String, Class<?>> handlers = Rollback.map();
 
+	private static final Set<Integer> ZEROS = Set.of(Opcodes.ACONST_NULL, Opcodes.ICONST_0, Opcodes.LCONST_0, Opcodes.FCONST_0, Opcodes.DCONST_0);
 	private static final String INITIALIZER = "initializer$tail";
 	private static final String FIELDS_INITIALIZER = "initializer$fields$";
 
@@ -137,7 +139,7 @@ public final class MixinApplier {
 		for (MethodNode mn : new ArrayList<>(after.methods)) {
 			MethodNode old = original.get(mn.name + mn.desc);
 			MethodNode applied = mn.name.equals("<clinit>") ? appliedInitializers.put(after.name, cloneMethod(mn)) : null;
-			if (mn.name.equals("<init>")) extractInitializers(after.name, mn, external);
+			if (mn.name.equals("<init>")) extractInitializers(before, mn, external);
 
 			if (old == null && (old = findSame(mn, missing.values())) != null) {
 				missing.remove(old.name + old.desc);
@@ -296,8 +298,15 @@ public final class MixinApplier {
 	/**
 	 * Mixin adds initializers of new fields to constructors. For the objects that already exist the same part
 	 * is moved to a separate method, see {@link AddedFields#initialize}.
+	 *
+	 * @param target - the class without mixins
 	 */
-	public static void extractInitializers(String owner, MethodNode constructor, ClassNode external) {
+	private static void extractInitializers(ClassNode target, MethodNode constructor, ClassNode external) {
+		String owner = target.name;
+		Set<String> ownFields = target.fields.stream().map(field -> field.name).collect(Collectors.toSet());
+		zeroAssignments(code(constructor)).stream().filter(assignment -> !ownFields.contains(((FieldInsnNode) assignment.get(assignment.size() - 1)).name))
+				.forEach(assignment -> assignment.forEach(constructor.instructions::remove));
+
 		for (String mixinName : ModClasses.mixins()) {
 			ClassNode mixin = ModClasses.get(mixinName);
 			if ((mixin.access & Opcodes.ACC_INTERFACE) != 0 || !mixinTargets(mixin).contains(owner)) continue;
@@ -306,7 +315,8 @@ public final class MixinApplier {
 			for (MethodNode m : mixin.methods) if (m.name.equals("<init>")) init = code(m);
 			int parentCall = 0;
 			while (!(init.get(parentCall) instanceof MethodInsnNode call && call.name.equals("<init>"))) parentCall++;
-			init = init.subList(parentCall + 1, init.size() - 1); // without super() and return
+			init = new ArrayList<>(init.subList(parentCall + 1, init.size() - 1)); // without super() and return
+			zeroAssignments(init).forEach(init::removeAll);
 			int from = init.isEmpty() ? -1 : indexOf(code(constructor), init);
 			if (from < 0) continue;
 
@@ -331,6 +341,19 @@ public final class MixinApplier {
 					"constructed", "(Ljava/lang/Object;Ljava/lang/String;)V", false));
 			constructor.instructions.insertBefore(code(constructor).get(from), mark);
 		}
+	}
+
+	/**
+	 * Many mods write "= null" or "= 0" at new fields. It changes nothing, but every new object would get a record in {@link FieldStorage}
+	 * for it, and the game creates thousands of objects in every frame.
+	 */
+	private static List<List<AbstractInsnNode>> zeroAssignments(List<AbstractInsnNode> code) {
+		List<List<AbstractInsnNode>> found = new ArrayList<>();
+		for (int i = 2; i < code.size(); i++) {
+			boolean isZero = ZEROS.contains(code.get(i - 1).getOpcode()) && code.get(i).getOpcode() == Opcodes.PUTFIELD;
+			if (isZero && code.get(i - 2) instanceof VarInsnNode load && load.getOpcode() == Opcodes.ALOAD && load.var == 0) found.add(code.subList(i - 2, i + 1));
+		}
+		return found.stream().map(List::copyOf).toList();
 	}
 
 	public static int indexOf(List<AbstractInsnNode> code, List<AbstractInsnNode> part) {
