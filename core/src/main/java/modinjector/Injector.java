@@ -11,12 +11,16 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CopyOnWriteArraySet;
 
 import modinjector.ModReader.Code;
 import net.fabricmc.loader.impl.FabricLoaderImpl;
 import net.fabricmc.loader.impl.discovery.ModCandidateImpl;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.tree.ClassNode;
+import org.spongepowered.asm.launch.GlobalProperties;
+import org.spongepowered.asm.mixin.Mixins;
 
 import static modinjector.AccessWideners.applyAccessWidener;
 import static modinjector.BridgeInstaller.createBridge;
@@ -28,6 +32,8 @@ import static modinjector.ClassTools.supertypes;
 import static modinjector.CodeRedirector.patchModClass;
 import static modinjector.FinalFields.constantOwners;
 import static modinjector.FinalFields.openWrittenFields;
+import static modinjector.Game.field;
+import static modinjector.Game.get;
 import static modinjector.GameRewriter.watchChangedClasses;
 import static modinjector.KeyMappings.redirectKeys;
 import static modinjector.Linker.forgetAddedMethods;
@@ -104,6 +110,10 @@ public final class Injector {
 		Method addUrlFwd = classLoader.getClass().getMethod("addUrlFwd", URL.class);
 		addUrlFwd.setAccessible(true);
 		addUrlFwd.invoke(classLoader, new URL("memory", "", -1, "/", new ModResources()));
+
+		Object processor = MixinConfigs.mixinProcessor();
+		field(processor.getClass(), "configs").set(processor, new CopyOnWriteArrayList<>(mixinConfigs())); // other threads load classes meanwhile
+		GlobalProperties.put((GlobalProperties.Keys) get(Mixins.class, "CONFIGS_KEY"), new CopyOnWriteArraySet<>(Mixins.getConfigs()));
 
 		Thread cleaner = new Thread(FieldStorage::clean, "Added fields cleaner");
 		cleaner.setDaemon(true);
