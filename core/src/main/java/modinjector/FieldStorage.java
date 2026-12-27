@@ -10,6 +10,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
@@ -43,31 +44,40 @@ final class FieldStorage {
 	/** identityHashCode -> records of the objects with this hash. The arrays are never changed, only replaced. */
 	private static final Map<Integer, Record[]> records = new ConcurrentHashMap<>();
 	private static final ReferenceQueue<Object> queue = new ReferenceQueue<>();
-	/** Record.key -> identityHashCode of its object. */
-	private static final Map<Reference<?>, Integer> keys = new ConcurrentHashMap<>();
 	/** Record.probe -> its record. */
 	private static final Map<Reference<?>, Record> probes = new ConcurrentHashMap<>();
 	/** Offsets of all fields with objects, only the cleaner uses them. */
 	private static final Map<Class<?>, long[]> referenceOffsets = new HashMap<>();
 	private static volatile int clock;
 
+	/** Tells that the object is gone. */
+	private static final class Key extends PhantomReference<Object> {
+
+		final Integer hash;
+
+		Key(Object object, Integer hash) {
+			super(object, queue);
+			this.hash = hash;
+		}
+	}
+
 	/** Everything except key is guarded by the record itself. */
 	private static final class Record {
 
 		final Reference<Object> key;
 		/** null while the record is being checked, then the values are in probe. */
-		Map<String, Object> values = new ConcurrentHashMap<>();
+		FieldValues values = new FieldValues();
 		Reference<?> probe;
 		/** The object, while its record is being checked. */
 		Reference<?> object;
 		int lastAccess = clock, interval = MIN_INTERVAL;
 		boolean isUsed = true;
 
-		Record(Object object) {
-			key = new PhantomReference<>(object, queue);
+		Record(Object object, Integer hash) {
+			key = new Key(object, hash);
 		}
 
-		synchronized Map<String, Object> use() {
+		synchronized FieldValues use() {
 			lastAccess = clock;
 			isUsed = true;
 			if (values == null) restore();
@@ -76,9 +86,9 @@ final class FieldStorage {
 
 		/** The values, even if the record is being checked right now. ZGC may return null for a moment. */
 		@SuppressWarnings("unchecked")
-		synchronized Map<String, Object> peek() {
-			Map<String, Object> result = values;
-			while (result == null && (result = (Map<String, Object>) probe.get()) == null) Thread.onSpinWait();
+		synchronized FieldValues peek() {
+			FieldValues result = values;
+			while (result == null && (result = (FieldValues) probe.get()) == null) Thread.onSpinWait();
 			return result;
 		}
 
@@ -94,7 +104,7 @@ final class FieldStorage {
 
 		/** Releases the values if they have not been used for a long time and refer to their own object. Returns the number of visited objects. */
 		int check() throws Throwable {
-			Map<String, Object> checked;
+			FieldValues checked;
 			synchronized (this) {
 				if (values == null || clock - lastAccess < interval) return 0;
 				checked = values;
@@ -126,13 +136,13 @@ final class FieldStorage {
 				restore();
 				checkLater();
 			} else { // a FinalReference is not cleared by itself, and through the values it would keep the object forever
-				values = new ConcurrentHashMap<>();
+				values = new FieldValues();
 				probe = object = null;
 			}
 		}
 	}
 
-	static Map<String, Object> values(Object self) {
+	static FieldValues values(Object self) {
 		Integer hash = System.identityHashCode(self);
 		Record record = find(records.get(hash), self);
 		if (record == null) record = find(records.compute(hash, (k, bucket) -> withRecord(bucket, hash, self)), self);
@@ -141,11 +151,11 @@ final class FieldStorage {
 
 	private static Record[] withRecord(Record[] bucket, Integer hash, Object self) {
 		if (find(bucket, self) != null) return bucket; // another thread was faster
-		Record added = new Record(self);
-		keys.put(added.key, hash);
-		List<Record> result = new ArrayList<>(bucket == null ? List.of() : List.of(bucket));
-		result.add(added);
-		return result.toArray(new Record[0]);
+		Record added = new Record(self, hash);
+		if (bucket == null) return new Record[] {added};
+		Record[] result = Arrays.copyOf(bucket, bucket.length + 1);
+		result[bucket.length] = added;
+		return result;
 	}
 
 	private static Record find(Record[] bucket, Object self) {
@@ -170,13 +180,12 @@ final class FieldStorage {
 	}
 
 	private static void process(Reference<?> reference) {
-		Integer hash = keys.remove(reference);
-		if (hash != null) { // the object is gone
-			records.compute(hash, (k, bucket) -> {
-				List<Record> rest = new ArrayList<>(List.of(bucket));
-				rest.removeIf(record -> record.key == reference);
-				return rest.isEmpty() ? null : rest.toArray(new Record[0]);
+		if (reference instanceof Key key) { // the object is gone
+			records.compute(key.hash, (hash, bucket) -> {
+				if (bucket.length == 1) return null;
+				return Arrays.stream(bucket).filter(record -> record.key != key).toArray(Record[]::new);
 			});
+			return;
 		}
 		Record record = probes.remove(reference);
 		if (record != null) record.probeCleared(reference);
@@ -191,20 +200,20 @@ final class FieldStorage {
 	}
 
 	/** Searches for the object of a record among everything its values refer to. null - they do not refer to it. */
-	private static Object findSelf(Reference<Object> key, Map<String, Object> values, Set<Object> seen) throws Throwable {
+	private static Object findSelf(Reference<Object> key, FieldValues values, Set<Object> seen) throws Throwable {
 		Class<?> unsafeClass = Class.forName("jdk.internal.misc.Unsafe");
 		Object unsafe = trusted.findStatic(unsafeClass, "getUnsafe", MethodType.methodType(unsafeClass)).invoke();
 		MethodType getterType = MethodType.methodType(Object.class, Object.class, long.class);
 		MethodHandle getReference = trusted.findVirtual(unsafeClass, "getReference", getterType).bindTo(unsafe);
 
-		Deque<Object> next = new ArrayDeque<>(values.values());
+		Deque<Object> next = new ArrayDeque<>(values.all());
 		while (!next.isEmpty() && seen.size() < MAX_SEEN && next.size() < MAX_QUEUED) {
 			Object object = next.poll();
 			if (isLeaf(object) || !seen.add(object)) continue;
 			if (key.refersTo(object)) return object;
 
 			Record other = find(records.get(System.identityHashCode(object)), object);
-			if (other != null) next.addAll(other.peek().values());
+			if (other != null) next.addAll(other.peek().all());
 			if (object instanceof Object[] array) {
 				for (Object element : array) if (element != null) next.add(element);
 				continue;
