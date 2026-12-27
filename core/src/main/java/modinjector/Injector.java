@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CopyOnWriteArraySet;
+import java.util.concurrent.Executor;
 import java.util.function.Supplier;
 
 import modinjector.ModReader.Code;
@@ -107,6 +108,8 @@ public final class Injector {
 	private static void catchUp(Map<ModCandidateImpl, Map<String, byte[]>> mods, Set<Class<?>> changed, EventReplay events, boolean hasNewEntries) throws ReflectiveOperationException {
 		patchesApplied();
 		for (Class<?> target : changed) expose(target);
+		Object client = Game.client();
+		if (client != null) ((Executor) client).execute(() -> attempt(() -> ConstructorHooks.run(client, mods)));
 		events.run();
 		ResourceReload.run(mods, hasNewEntries);
 	}

@@ -112,6 +112,12 @@ public final class MixinConfigs {
 		return found;
 	}
 
+	/** @param files - of the mod whose mixins into the class are needed */
+	static List<ClassNode> mixinsOf(Map<String, byte[]> files, String target) {
+		return ModClasses.mixins().stream().filter(name -> files.containsKey(name + ".class"))
+				.map(ModClasses::get).filter(mixin -> mixinTargets(mixin).contains(target)).toList();
+	}
+
 	public static List<String> mixinTargets(ClassNode mixin) {
 		List<String> targets = new ArrayList<>();
 		if (mixin.invisibleAnnotations == null) return targets;
