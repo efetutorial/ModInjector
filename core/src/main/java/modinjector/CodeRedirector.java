@@ -9,6 +9,7 @@ import java.util.Deque;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Handle;
@@ -45,8 +46,9 @@ public final class CodeRedirector {
 			int.class, String.class, String.class, String.class, String.class // opcode, owner, name, desc, caller
 	).toMethodDescriptorString();
 
-	public static byte[] patchModClass(ClassNode source) {
-		ClassNode node = ModClasses.get(source.name);
+	/** Redirects the code of a loaded mod class. The result writes its bytecode and may run in any thread. */
+	static Supplier<byte[]> patchModClass(String name) {
+		ClassNode node = ModClasses.get(name);
 		Map<String, String> types = TypeNames.replacements();
 		if (!TypeNames.isRenamed(node.superName)) types.remove(node.superName); // the subclass is in the same package
 		redirect(node, null, Collections.emptySet(), types);
@@ -56,8 +58,13 @@ public final class CodeRedirector {
 
 		if (isHidden(node.name, types)) { // the interface stays itself, but objects of this type are Object in its code too
 			node = hideSelf(node);
-			types.put(node.name, source.name);
+			types.put(node.name, name);
 		}
+		ClassNode patched = node;
+		return () -> write(patched, types);
+	}
+
+	private static byte[] write(ClassNode node, Map<String, String> types) {
 		ClassNode result = new ClassNode();
 		node.accept(new ClassRemapper(result, new SimpleRemapper(types)));
 		result.interfaces = node.interfaces;
