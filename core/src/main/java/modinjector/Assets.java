@@ -1,6 +1,7 @@
 package modinjector;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -15,6 +16,7 @@ import net.fabricmc.loader.impl.FabricLoaderImpl;
 import net.fabricmc.loader.impl.discovery.ModCandidateImpl;
 
 import static modinjector.ClassTools.findClass;
+import static modinjector.EventReplay.attempt;
 import static modinjector.MixinApplier.code;
 
 public final class Assets {
@@ -50,6 +52,8 @@ public final class Assets {
 			Object merged = managerClass.getConstructor(typeClass, List.class).newInstance(type, packs);
 			Field current = manager.getClass().getDeclaredField("resources");
 			current.setAccessible(true);
+			Object before = current.get(manager);
+			Rollback.add(() -> attempt(() -> current.set(manager, before)));
 			current.set(manager, merged);
 
 			if (added.stream().noneMatch(mod -> mods.get(mod).keySet().stream().anyMatch(name -> name.matches("assets/[^/]+/lang/.*")))) return;
@@ -60,7 +64,9 @@ public final class Assets {
 			Object loaded = findClass(language + "ClientLanguage")
 					.getMethod("loadFrom", findClass(resources + "resources/ResourceManager"), List.class, boolean.class)
 					.invoke(null, manager, codes, call(old.getClass(), old, "isDefaultRightToLeft"));
-			findClass("net/minecraft/locale/Language").getMethod("inject", findClass("net/minecraft/locale/Language")).invoke(null, loaded);
+			Method inject = findClass("net/minecraft/locale/Language").getMethod("inject", findClass("net/minecraft/locale/Language"));
+			Rollback.add(() -> attempt(() -> inject.invoke(null, old)));
+			inject.invoke(null, loaded);
 		} catch (Throwable e) {
 			System.out.println("[Injector] Assets will appear after F3 + T: " + e);
 		}

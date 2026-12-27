@@ -17,6 +17,7 @@ final class Rollback {
 
 	private static final List<Map<?, ?>> maps = new CopyOnWriteArrayList<>();
 	private static final List<Collection<?>> collections = new CopyOnWriteArrayList<>();
+	private static final List<Runnable> undo = new CopyOnWriteArrayList<>();
 
 	static <K, V> Map<K, V> map() {
 		Map<K, V> map = new ConcurrentHashMap<>();
@@ -36,8 +37,14 @@ final class Rollback {
 		return list;
 	}
 
+	/** What else has to be done if the mod that is loading now fails. */
+	static void add(Runnable action) {
+		undo.add(action);
+	}
+
 	/** The returned action restores everything as it is now, together with the given collections of Fabric Loader and Mixin. */
 	static Runnable snapshot(List<Map<?, ?>> loaderMaps, List<Collection<?>> loaderCollections) {
+		undo.clear();
 		List<Runnable> actions = new ArrayList<>();
 		List<Map<?, ?>> savedMaps = new ArrayList<>(maps);
 		List<Collection<?>> savedCollections = new ArrayList<>(collections);
@@ -46,6 +53,7 @@ final class Rollback {
 		for (Map<?, ?> map : loaderMaps) actions.add(snapshot(map));
 		for (Collection<?> collection : loaderCollections) actions.add(snapshot(collection));
 		return () -> {
+			undo.forEach(Runnable::run);
 			actions.forEach(Runnable::run);
 			// classes that were used for the first time after the snapshot
 			maps.stream().skip(savedMaps.size()).forEach(Map::clear);

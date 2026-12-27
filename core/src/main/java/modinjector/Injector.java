@@ -94,6 +94,7 @@ public final class Injector {
 			} catch (Throwable throwable) {
 				System.out.println("[Injector] The mod is not loaded, the game is not changed");
 				throwable.printStackTrace();
+				discard();
 				rollback.run();
 			} finally {
 				discard();

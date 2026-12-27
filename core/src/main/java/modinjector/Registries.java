@@ -16,6 +16,7 @@ import it.unimi.dsi.fastutil.objects.Reference2IntMap;
 import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 
 import static modinjector.ClassTools.findClass;
+import static modinjector.EventReplay.attempt;
 import static modinjector.Game.create;
 import static modinjector.Game.field;
 import static modinjector.Game.get;
@@ -58,6 +59,7 @@ public final class Registries {
 			result.restore();
 			throw e;
 		}
+		Rollback.add(() -> attempt(result::restore));
 		return result;
 	}
 
@@ -65,6 +67,7 @@ public final class Registries {
 		sizes.put(registry, (int) invoke(registry, "size"));
 		for (String name : MAPS) replace(registry, name, new LayeredMap<>((Map<?, ?>) get(registry, name)));
 		replace(registry, "toId", new LayeredIds<>((Reference2IntMap<?>) get(registry, "toId")));
+		replace(registry, "byId", new ObjectArrayList<>((List<?>) get(registry, "byId")));
 		if (isIntrusive(registry)) field(registry.getClass(), "unregisteredIntrusiveHolders").set(registry, new NewHolders());
 		field(registry.getClass(), "frozen").set(registry, false);
 	}
@@ -121,6 +124,8 @@ public final class Registries {
 	}
 
 	private void restore() throws ReflectiveOperationException {
+		List<?> initializers = (List<?>) get(componentInitializers(), "initializers");
+		initializers.subList(knownComponents, initializers.size()).clear();
 		for (Object owner : originals.keySet()) {
 			restore(owner);
 			if (!sizes.containsKey(owner)) continue;
@@ -137,7 +142,7 @@ public final class Registries {
 	}
 
 	/** Does the work of MappedRegistry.freeze, which refuses to run twice. */
-	private static void freeze(Object registry, int oldSize) throws ReflectiveOperationException {
+	private void freeze(Object registry, int oldSize) throws ReflectiveOperationException {
 		List<?> holders = (List<?>) get(registry, "byId");
 		LayeredMap<?, ?> byValue = (LayeredMap<?, ?>) get(registry, "byValue");
 		for (Map.Entry<?, ?> entry : byValue.added.entrySet()) invoke(entry.getValue(), "bindValue", entry.getKey());
@@ -148,7 +153,7 @@ public final class Registries {
 			setField(field(registry.getClass(), name), registry, merged);
 		}
 		setField(field(registry.getClass(), "toId"), registry, merge((LayeredIds<?>) get(registry, "toId")));
-		field(registry.getClass(), "componentLookup").set(registry, create(findClass("net/minecraft/core/component/DataComponentLookup"), holders));
+		replace(registry, "componentLookup", create(findClass("net/minecraft/core/component/DataComponentLookup"), holders));
 	}
 
 	private static <T> Reference2IntMap<T> merge(LayeredIds<T> layers) {
