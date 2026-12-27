@@ -35,6 +35,7 @@ import org.spongepowered.asm.service.MixinService;
 
 import static modinjector.ClassTools.findClass;
 import static modinjector.ClassTools.bytesAfterMixins;
+import static modinjector.ClassTools.newName;
 import static modinjector.ClassTools.printDebugClasses;
 import static modinjector.ClassTools.readClass;
 import static modinjector.ClassTools.supertypes;
@@ -176,7 +177,7 @@ public final class MixinConfigs {
 		Method onLoad = mixinConfigClazz.getDeclaredMethod("onLoad",
 				IMixinService.class, String.class, MixinEnvironment.class, IMixinConfigSource.class);
 		onLoad.setAccessible(true);
-		String uniqueName = modId + "_" + System.currentTimeMillis() + "_" + name;
+		String uniqueName = newName(modId) + "_" + name;
 		ModResources.add(uniqueName, content.getBytes(StandardCharsets.UTF_8)); // MixinExtras reads the config again on its own
 		MixinEnvironment environment = MixinEnvironment.getDefaultEnvironment();
 		if (!(boolean) onLoad.invoke(mixinConfig, MixinService.getService(), uniqueName, environment, (IMixinConfigSource) null)) {
