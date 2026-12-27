@@ -30,6 +30,7 @@ import static modinjector.ClassTools.loadClass;
 import static modinjector.ClassTools.readClass;
 import static modinjector.ClassTools.supertypes;
 import static modinjector.CodeRedirector.patchModClass;
+import static modinjector.EventReplay.attempt;
 import static modinjector.FinalFields.openWrittenFields;
 import static modinjector.Game.field;
 import static modinjector.Game.get;
@@ -88,10 +89,7 @@ public final class Injector {
 				EventReplay events = new EventReplay();
 				boolean hasNewEntries = register(mods); // mixins are enabled last, otherwise the game would call them before the mod is ready
 				applyRedefinitions();
-				patchesApplied();
-				for (Class<?> target : changed) expose(target);
-				events.run();
-				ResourceReload.run(mods, hasNewEntries);
+				attempt(() -> catchUp(mods, changed, events, hasNewEntries));
 				System.out.println("[Injector] Finished");
 			} catch (Throwable throwable) {
 				System.out.println("[Injector] The mod is not loaded, the game is not changed");
@@ -101,6 +99,14 @@ public final class Injector {
 				discard();
 			}
 		}
+	}
+
+	/** The mod works already, here it gets what it has missed since the start of the game. An error can't undo the loading anymore. */
+	private static void catchUp(Map<ModCandidateImpl, Map<String, byte[]>> mods, Set<Class<?>> changed, EventReplay events, boolean hasNewEntries) throws ReflectiveOperationException {
+		patchesApplied();
+		for (Class<?> target : changed) expose(target);
+		events.run();
+		ResourceReload.run(mods, hasNewEntries);
 	}
 
 	private static void start() throws Exception {
