@@ -434,7 +434,11 @@ public final class MixinApplier {
 	}
 
 	public static void loadArguments(MethodNode method, String desc) {
-		int local = 0;
+		loadArguments(method, desc, 0);
+	}
+
+	/** @param local - number of the first argument among local variables */
+	static void loadArguments(MethodNode method, String desc, int local) {
 		for (Type argument : Type.getArgumentTypes(desc)) {
 			method.visitVarInsn(argument.getOpcode(Opcodes.ILOAD), local);
 			local += argument.getSize();

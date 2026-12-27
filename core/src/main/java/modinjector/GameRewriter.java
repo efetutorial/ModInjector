@@ -65,6 +65,7 @@ public final class GameRewriter {
 		boolean isChanged = isGuarded | removeFinal(node);
 		for (MethodNode method : node.methods) {
 			if (AddedInterfaces.hasWrapped()) isChanged |= redirectTypeChecks(method, bridge(), seesInjection);
+			isChanged |= FieldCarriers.redirect(node, method);
 			boolean hasCasts = convertCasts(method);
 			isChanged |= hasCasts | (seesInjection && redirectSuperCalls(node, method));
 			if (hasCasts || isGuarded) unwrapObjects(method, bridge());
@@ -262,7 +263,7 @@ public final class GameRewriter {
 			int item = reader.getItem(i);
 			if (item == 0) continue;
 			int tag = reader.readByte(item - 1);
-			if (tag == CONSTANT_CLASS && isConvertible(reader.readUTF8(item, buffer))) return true;
+			if (tag == CONSTANT_CLASS && (isConvertible(reader.readUTF8(item, buffer)) || FieldCarriers.replaced().contains(reader.readUTF8(item, buffer)))) return true;
 			if (tag != CONSTANT_METHODREF) continue;
 			int nameAndType = reader.getItem(reader.readUnsignedShort(item + 2));
 			String name = reader.readUTF8(nameAndType, buffer), desc = reader.readUTF8(nameAndType + 2, buffer);
@@ -284,6 +285,7 @@ public final class GameRewriter {
 			names.addAll(owners);
 		});
 		Set<String> mentions = new LinkedHashSet<>(AddedInterfaces.wrapped().keySet());
+		mentions.addAll(FieldCarriers.replaced());
 		if (AddedInterfaces.hasWrapped()) {
 			Collections.addAll(mentions, "isInstance", "isAssignableFrom", "typeSwitch", "cast", "java/lang/reflect/Method");
 		}

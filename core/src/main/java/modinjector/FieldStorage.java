@@ -143,10 +143,22 @@ final class FieldStorage {
 	}
 
 	static FieldValues values(Object self) {
+		if (self instanceof FieldCarrier carrier) return values(carrier);
 		Integer hash = System.identityHashCode(self);
 		Record record = find(records.get(hash), self);
 		if (record == null) record = find(records.compute(hash, (k, bucket) -> withRecord(bucket, hash, self)), self);
 		return record.use();
+	}
+
+	private static FieldValues values(FieldCarrier carrier) {
+		Object values = carrier.injector$getValues();
+		if (values == null) {
+			synchronized (carrier) {
+				values = carrier.injector$getValues();
+				if (values == null) carrier.injector$setValues(values = new FieldValues());
+			}
+		}
+		return (FieldValues) values;
 	}
 
 	private static Record[] withRecord(Record[] bucket, Integer hash, Object self) {

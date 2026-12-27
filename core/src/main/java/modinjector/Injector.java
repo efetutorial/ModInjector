@@ -171,7 +171,8 @@ public final class Injector {
 		applyForcedOverrides(changed);
 		createBridge();
 		openWrittenFields();
-		if (AddedInterfaces.hasWrapped() || !overriddenJdkNames().isEmpty()) watchChangedClasses();
+		FieldCarriers.create();
+		if (AddedInterfaces.hasWrapped() || !overriddenJdkNames().isEmpty() || !FieldCarriers.replaced().isEmpty()) watchChangedClasses();
 		if (AccessWideners.hasOpened()) deoptimizeReaders(new String[0]);
 		for (Class<?> target : changed) exposeAgain(target);
 		return changed;

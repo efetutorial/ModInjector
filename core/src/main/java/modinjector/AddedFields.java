@@ -25,6 +25,7 @@ import static modinjector.ClassTools.loadClass;
 import static modinjector.ClassTools.sneaky;
 import static modinjector.ClassTools.toByteArray;
 import static modinjector.FieldStorage.values;
+import static modinjector.MixinApplier.loadArguments;
 
 public final class AddedFields {
 
@@ -43,6 +44,7 @@ public final class AddedFields {
 
 	static void add(String owner, FieldNode field) {
 		String key = owner + "." + field.name;
+		if ((field.access & Opcodes.ACC_STATIC) == 0) FieldCarriers.addOwner(owner);
 		if (field.value != null) addedDefaults.put(key, field.value);
 		if ((field.access & Opcodes.ACC_VOLATILE) != 0) volatileFields.add(key);
 	}
@@ -130,11 +132,7 @@ public final class AddedFields {
 		MethodNode body = new MethodNode(Opcodes.ACC_PUBLIC, name, desc, null, null);
 		body.visitVarInsn(Opcodes.ALOAD, 0);
 		body.visitFieldInsn(Opcodes.GETFIELD, node.name, "handle", "Ljava/lang/invoke/VarHandle;");
-		int local = 1;
-		for (Type argument : Type.getArgumentTypes(desc)) {
-			body.visitVarInsn(argument.getOpcode(Opcodes.ILOAD), local);
-			local += argument.getSize();
-		}
+		loadArguments(body, desc, 1);
 		body.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/invoke/VarHandle", target, desc, false);
 		body.visitInsn(Type.getReturnType(desc).getOpcode(Opcodes.IRETURN));
 		node.methods.add(body);
