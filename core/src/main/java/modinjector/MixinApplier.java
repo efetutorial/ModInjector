@@ -117,6 +117,7 @@ public final class MixinApplier {
 			runInitializers(after.name);
 		}
 
+		if (ModClasses.contains(after.name)) redirect(after, null, Collections.emptySet(), Collections.emptyMap()); // a mixin into a mod
 		byte[] bytes = toByteArray(after, true);
 		if (printDebugClasses) Files.write(new File("after_patched.class").toPath(), bytes);
 		return bytes;

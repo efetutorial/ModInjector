@@ -7,6 +7,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
+import org.objectweb.asm.Type;
+
 import static modinjector.Natives.loadedBytes;
 import static modinjector.Natives.redefineClasses;
 
@@ -57,6 +59,15 @@ public final class Redefinitions {
 		Map<Class<?>, byte[]> changes = pending;
 		if (changes != null) changes.put(clazz, bytes);
 		else redefine(Collections.singletonMap(clazz, bytes));
+	}
+
+	/** Applies only new versions of classes of mods: the game does not use them yet, but the mods themselves will during initialization. */
+	static void applyToMods() {
+		Map<Class<?>, byte[]> changes = new LinkedHashMap<>(pending);
+		changes.keySet().removeIf(clazz -> !ModClasses.contains(Type.getInternalName(clazz)));
+		if (changes.isEmpty()) return;
+		redefine(changes);
+		pending.keySet().removeAll(changes.keySet());
 	}
 
 	public static void applyRedefinitions() throws Throwable {
