@@ -49,6 +49,7 @@ import static modinjector.ModReader.readMod;
 import static modinjector.ModReader.sortClasses;
 import static modinjector.ModRegistry.register;
 import static modinjector.Natives.deoptimizeReaders;
+import static modinjector.Pictures.redirectPictures;
 import static modinjector.Redefinitions.applyRedefinitions;
 import static modinjector.Redefinitions.applyToMods;
 import static modinjector.Redefinitions.collect;
@@ -163,6 +164,7 @@ public final class Injector {
 		List<ClassNode> classes = code.classes().parallelStream().map(ClassTools::readClass).toList();
 		for (ClassNode node : classes) {
 			redirectKeys(node);
+			redirectPictures(node);
 			ModClasses.add(node);
 		}
 		Set<Class<?>> changed = collectMixins(code.mixins());
