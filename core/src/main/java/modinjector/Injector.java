@@ -133,7 +133,7 @@ public final class Injector {
 	/** The returned action restores everything, so that a broken mod does not affect the next ones. */
 	private static Runnable snapshot() throws ReflectiveOperationException {
 		return Rollback.snapshot(
-				List.of((Map<?, ?>) loaderField("modMap")),
+				List.of((Map<?, ?>) loaderField("modMap"), (Map<?, ?>) loaderField("adapterMap"), (Map<?, ?>) get(loaderField("entrypointStorage"), "entryMap")),
 				List.of((List<?>) loaderField("mods"), mixinConfigs())
 		);
 	}
