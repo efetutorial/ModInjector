@@ -127,7 +127,7 @@ public final class AccessWideners {
 		List<ClassNode> children = ModClasses.all().stream().filter(node -> node.superName.equals(entry.owner)).toList();
 		if (entry.isConstructor() && !children.isEmpty()) openPrivateConstructor(owner, entry);
 
-		boolean hasHiddenConstructor = entry.isExtendable()
+		boolean hasHiddenConstructor = (entry.isExtendable() || entry.isConstructor())
 				&& Arrays.stream(owner.getDeclaredConstructors()).anyMatch(c -> isPackagePrivate(c.getModifiers()));
 		if (isAccessible(owner) && !hasHiddenConstructor) return;
 		if (!isAccessible(owner)) TypeNames.erase(entry.owner, accessibleSuper(owner));
