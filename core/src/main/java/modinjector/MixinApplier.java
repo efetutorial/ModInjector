@@ -23,6 +23,7 @@ import org.objectweb.asm.Handle;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.commons.ClassRemapper;
+import org.objectweb.asm.commons.Remapper;
 import org.objectweb.asm.commons.SimpleRemapper;
 import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.AnnotationNode;
@@ -251,7 +252,7 @@ public final class MixinApplier {
 
 	/**
 	 * Loads a class with static methods that act on behalf of target.
-	 * Parents of target that are inaccessible from outside get into types too.
+	 * Parents of target and classes of its package that are inaccessible from outside get into types too.
 	 */
 	public static Class<?> defineStatics(ClassNode external, Target target, Map<String, String> types) throws Exception {
 		String owner = target.name();
@@ -261,6 +262,9 @@ public final class MixinApplier {
 		for (Class<?> c = findClass(owner); c != null && c.getClassLoader() == classLoader; c = c.getSuperclass()) {
 			hierarchy.add(Type.getInternalName(c));
 			if (!isAccessible(c)) types.put(Type.getInternalName(c), accessibleSuper(c));
+		}
+		for (String name : classesIn(external, owner.substring(0, owner.lastIndexOf('/') + 1))) {
+			if (!isAccessible(findClass(name))) types.put(name, accessibleSuper(findClass(name)));
 		}
 
 		redirect(external, target, hierarchy, types);
@@ -274,6 +278,19 @@ public final class MixinApplier {
 		loadClasses(new byte[][] {bytes}, clazz -> result[0] = clazz);
 		System.out.println("[Injector] Loaded generated class " + external.name + " for " + owner);
 		return result[0];
+	}
+
+	/** Classes of the package that the code mentions. */
+	private static Set<String> classesIn(ClassNode code, String folder) {
+		Set<String> found = new HashSet<>();
+		code.accept(new ClassRemapper(new ClassNode(), new Remapper(Opcodes.ASM9) {
+			@Override
+			public String map(String name) {
+				if (name.startsWith(folder) && name.indexOf('/', folder.length()) < 0) found.add(name);
+				return name;
+			}
+		}));
+		return found;
 	}
 
 	/**
