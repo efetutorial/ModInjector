@@ -2,7 +2,6 @@ package modinjector;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
-import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 
@@ -10,7 +9,6 @@ import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.api.DedicatedServerModInitializer;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.ModInitializer;
-import net.fabricmc.loader.api.EntrypointException;
 import net.fabricmc.loader.api.LanguageAdapter;
 import net.fabricmc.loader.api.entrypoint.EntrypointContainer;
 import net.fabricmc.loader.api.entrypoint.PreLaunchEntrypoint;
@@ -65,16 +63,11 @@ public final class ModRegistry {
 		boolean isClient = loader.getEnvironmentType() == EnvType.CLIENT;
 		if (isClient) addAssets(mods);
 		Registries registries = openRegistries();
-		boolean hasNewEntries = false;
-		try {
-			callEntrypoints(mods, "preLaunch", PreLaunchEntrypoint.class, PreLaunchEntrypoint::onPreLaunch);
-			callEntrypoints(mods, "main", ModInitializer.class, ModInitializer::onInitialize);
-			if (isClient) callEntrypoints(mods, "client", ClientModInitializer.class, ClientModInitializer::onInitializeClient);
-			else callEntrypoints(mods, "server", DedicatedServerModInitializer.class, DedicatedServerModInitializer::onInitializeServer);
-		} finally {
-			if (registries != null) hasNewEntries = registries.close();
-		}
-		return hasNewEntries;
+		callEntrypoints(mods, "preLaunch", PreLaunchEntrypoint.class, PreLaunchEntrypoint::onPreLaunch);
+		callEntrypoints(mods, "main", ModInitializer.class, ModInitializer::onInitialize);
+		if (isClient) callEntrypoints(mods, "client", ClientModInitializer.class, ClientModInitializer::onInitializeClient);
+		else callEntrypoints(mods, "server", DedicatedServerModInitializer.class, DedicatedServerModInitializer::onInitializeServer);
+		return registries != null && registries.close();
 	}
 
 	private static Registries openRegistries() {
@@ -86,24 +79,16 @@ public final class ModRegistry {
 		}
 	}
 
-	public static <T> void callEntrypoints(Map<ModCandidateImpl, Map<String, byte[]>> mods, String key, Class<T> type, Consumer<T> call) {
+	/** Fabric does not start the game if an entrypoint fails, so the mod can't be used here either. */
+	private static <T> void callEntrypoints(Map<ModCandidateImpl, Map<String, byte[]>> mods, String key, Class<T> type, Consumer<T> call) {
 		if (mods.keySet().stream().allMatch(mod -> mod.getMetadata().getEntrypoints(key).isEmpty())) return;
-		List<EntrypointContainer<T>> containers;
-		try {
-			containers = FabricLoaderImpl.INSTANCE.getEntrypointContainers(key, type);
-		} catch (EntrypointException e) {
-			System.out.println("[Injector] Entrypoint " + key + " can't be created");
-			e.printStackTrace();
-			return;
-		}
-		for (EntrypointContainer<T> container : containers) {
+		for (EntrypointContainer<T> container : FabricLoaderImpl.INSTANCE.getEntrypointContainers(key, type)) {
 			String id = container.getProvider().getMetadata().getId();
 			if (mods.keySet().stream().noneMatch(mod -> mod.getId().equals(id))) continue;
 			try {
 				call.accept(container.getEntrypoint());
 			} catch (Throwable e) {
-				System.out.println("[Injector] Entrypoint " + key + " of " + id + " failed, the mod may not work");
-				e.printStackTrace();
+				throw new IllegalStateException("Entrypoint " + key + " of " + id + " failed", e);
 			}
 		}
 	}
