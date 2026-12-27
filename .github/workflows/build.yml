@@ -1,0 +1,69 @@
+name: Build
+
+on:
+  workflow_dispatch:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+      - run: ./gradlew build
+
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: linux-amd64, runner: ubuntu-24.04, conda: linux-64, compiler: x86_64-conda-linux-gnu-g++ }
+          - { system: linux-aarch64, runner: ubuntu-24.04, conda: linux-aarch64, compiler: aarch64-conda-linux-gnu-g++, options: -DCMAKE_SYSTEM_NAME=Linux, test: false }
+          - { system: windows-amd64, runner: windows-2025, shell: 'msys2 {0}', msystem: UCRT64 }
+          - { system: windows-aarch64, runner: windows-11-arm, shell: 'msys2 {0}', msystem: CLANGARM64, java-version: 21, test: false } # there is no Temurin 25 for it
+          - system: android-aarch64
+            runner: ubuntu-24.04
+            options: -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26
+            test: false
+    name: ${{ matrix.system }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: ${{ matrix.shell || 'bash' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java-version || 25 }}
+
+      - name: Install the compiler (Linux)
+        if: matrix.conda
+        run: |
+          "$CONDA/bin/conda" create --quiet --yes --prefix "$RUNNER_TEMP/compiler" --channel conda-forge --override-channels gxx_${{ matrix.conda }}=16 cmake ninja
+          echo "$RUNNER_TEMP/compiler/bin" >> "$GITHUB_PATH"
+          echo "CXX=$RUNNER_TEMP/compiler/bin/${{ matrix.compiler }}" >> "$GITHUB_ENV"
+      - name: Install the compiler (Windows)
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: ${{ matrix.msystem }}
+          path-type: inherit
+          pacboy: cc:p cmake:p ninja:p
+
+      - name: Build # with a test mod inside, a library for players needs a real one
+        run: |
+          cmake -G Ninja -S native -B build -DMODINJECTOR_TESTS=ON ${{ matrix.options }}
+          cmake --build build
+      - name: Test
+        if: matrix.test != false
+        run: ctest --test-dir build --output-on-failure
