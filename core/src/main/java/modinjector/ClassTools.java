@@ -7,7 +7,6 @@ import java.lang.reflect.Modifier;
 import java.security.CodeSource;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.Consumer;
 
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
@@ -26,28 +25,26 @@ public final class ClassTools {
 	private static final int MAJOR_VERSION_MASK = 0xFFFF;
 	private static final AtomicInteger names = new AtomicInteger();
 
-	/** Defines classes in Knot. A class that is already loaded (like an inner class of a mixin of the previous mod) stays as it is. */
-	public static void loadClasses(byte[][] classes, Consumer<Class<?>> loadedCallback) throws Exception {
-		ClassLoader loader = ClassTools.class.getClassLoader();
-		Method define = loader.getClass().getMethod("defineClassFwd", String.class, byte[].class, int.class, int.class, CodeSource.class);
+	/**
+	 * Defines a class in Knot. If it is already loaded (like an inner class of a mixin of the previous mod), it stays as it is.
+	 *
+	 * @return null for support of a mod that is not installed
+	 */
+	public static Class<?> loadClass(byte[] bytecode) throws Exception {
+		Method define = classLoader.getClass().getMethod("defineClassFwd", String.class, byte[].class, int.class, int.class, CodeSource.class);
 		define.setAccessible(true);
-
-		for (byte[] bytecode : classes) {
+		try {
+			return (Class<?>) define.invoke(classLoader, null, bytecode, 0, bytecode.length, null);
+		} catch (InvocationTargetException e) {
 			String name = new ClassReader(bytecode).getClassName();
-			Class<?> clazz;
-			try {
-				clazz = (Class<?>) define.invoke(loader, null, bytecode, 0, bytecode.length, null);
-			} catch (InvocationTargetException e) {
-				Throwable cause = e.getCause();
-				if (cause instanceof NoClassDefFoundError) { // support of a mod that is not installed
-					System.out.println("[Injector] Skipped " + name + ", it needs " + cause.getMessage());
-					continue;
-				}
-				boolean isDuplicate = cause instanceof LinkageError && String.valueOf(cause.getMessage()).contains("attempted duplicate");
-				if (!isDuplicate) throw new Exception("Can't load " + name, cause);
-				clazz = findClass(name);
+			Throwable cause = e.getCause();
+			if (cause instanceof NoClassDefFoundError) {
+				System.out.println("[Injector] Skipped " + name + ", it needs " + cause.getMessage());
+				return null;
 			}
-			if (loadedCallback != null) loadedCallback.accept(clazz);
+			boolean isDuplicate = cause instanceof LinkageError && String.valueOf(cause.getMessage()).contains("attempted duplicate");
+			if (!isDuplicate) throw new Exception("Can't load " + name, cause);
+			return findClass(name);
 		}
 	}
 

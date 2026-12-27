@@ -26,7 +26,7 @@ import static modinjector.AccessWideners.applyAccessWidener;
 import static modinjector.BridgeInstaller.createBridge;
 import static modinjector.BridgeInstaller.patchesApplied;
 import static modinjector.ClassTools.depth;
-import static modinjector.ClassTools.loadClasses;
+import static modinjector.ClassTools.loadClass;
 import static modinjector.ClassTools.readClass;
 import static modinjector.ClassTools.supertypes;
 import static modinjector.CodeRedirector.patchModClass;
@@ -162,7 +162,7 @@ public final class Injector {
 				.sorted(Comparator.comparingInt(ClassTools::depth)) // parents before children
 				.map(CodeRedirector::patchModClass).toList();
 		byte[][] patched = writers.parallelStream().map(Supplier::get).toArray(byte[][]::new);
-		loadClasses(patched, null);
+		for (byte[] bytecode : patched) loadClass(bytecode);
 		System.out.println("[Injector] Loaded " + patched.length + " classes and " + code.mixins().size() + " mixins");
 
 		changed.forEach(MethodOverrides::forgetOriginals);

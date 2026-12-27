@@ -21,7 +21,7 @@ import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FieldNode;
 import org.objectweb.asm.tree.MethodNode;
 
-import static modinjector.ClassTools.loadClasses;
+import static modinjector.ClassTools.loadClass;
 import static modinjector.ClassTools.sneaky;
 import static modinjector.ClassTools.toByteArray;
 import static modinjector.FieldStorage.values;
@@ -97,7 +97,7 @@ public final class AddedFields {
 
 		if (!updaters.containsKey(kind)) {
 			ClassNode node = generateUpdater(kind, expected == null ? "Ljava/lang/Object;" : Type.getDescriptor(expected));
-			loadClasses(new byte[][] {toByteArray(node, true)}, clazz -> updaters.put(kind, clazz));
+			updaters.put(kind, loadClass(toByteArray(node, true)));
 		}
 		VarHandle handle = addedVarHandle(field, owner, Type.getInternalName(owner) + "." + field.getName());
 		return updaters.get(kind).getConstructor(VarHandle.class).newInstance(handle);
